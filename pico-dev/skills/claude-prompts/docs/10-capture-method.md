@@ -9,19 +9,20 @@ catalog lags behind.
 1. Starts a stub HTTP server on `127.0.0.1:<free port>`.
 2. Runs `claude` with `ANTHROPIC_BASE_URL` pointing at the stub, once per scenario, prompt `hi`, pinned `--model`.
    - `-p` scenarios add `--no-session-persistence` (that flag works only with `-p`).
+   - `print-stream-json` sends the prompt as a stream-json message on stdin instead of as an argument.
    - Interactive scenarios run under a pseudo-terminal (`script -q /dev/null claude …`). They are stopped once requests
      settle, and the transcript of the session they created is moved to the Trash.
 3. The stub saves each request body plus an **allow-list of headers** (`anthropic-beta`, `anthropic-version`,
    `user-agent`, `x-app`), then answers HTTP 400. Auth headers are never written, and nothing reaches Anthropic.
 4. `summarize` picks the **first** request carrying the user's `hi`. It skips the interactive quota probe, the retries
    and the flattened fallback ([01](01-request-anatomy.md)). It then writes redacted Markdown into
-   `evidence/<version>/`.
+   `evidence/<version>/`, including `modes.md`, a generated `-p` vs interactive diff.
 
 ## Commands (from the source repo root)
 
 ```bash
-python3 -I pico-dev/scripts/capture.py scenarios                       # list the 19 scenarios
-python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~1 min); raw → pico-dev/.captures/<ver>/
+python3 -I pico-dev/scripts/capture.py scenarios                       # list the 23 scenarios
+python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~1.5 min); raw → pico-dev/.captures/<ver>/
 python3 -I pico-dev/scripts/capture.py run --scenario print-default    # one scenario (repeatable)
 python3 -I pico-dev/scripts/capture.py summarize                       # redacted evidence → skills/claude-prompts/evidence/<ver>/
 python3 -I pico-dev/scripts/capture.py check-leaks pico-dev            # scan for emails, UUIDs, home paths, username

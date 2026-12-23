@@ -21,6 +21,10 @@ Each tool definition = `name` + `description` + `input_schema` (JSON Schema). In
 
 `DeferredToolPlaceholder` (83 chars, no parameters) stands in the up-front list whenever tools are deferred.
 
+**Mode matters.** `AskUserQuestion` is up front only in interactive mode. In `-p` it is absent entirely, as are
+`EnterPlanMode`, `ExitPlanMode` and `EndConversation`. `Agent` and `Bash` also describe background runs differently
+([11](11-print-vs-interactive.md)).
+
 **MCP timing.** In interactive mode the first request went out before MCP servers finished connecting. The
 deferred-tools note then says "The following MCP servers are still connecting… call ToolSearch with a relevant keyword".
 In `-p` mode they were connected and their tools sat up front or arrived as `tool_addition` blocks.

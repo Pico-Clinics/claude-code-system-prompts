@@ -94,6 +94,10 @@ Unified diffs against `interactive-default` (identity block and main prompt). Sc
 +PICO-APPENDED-TEXT
 ```
 
+### `interactive-plan-mode`
+
+_No change._
+
 ## With `--system-prompt`
 
 Only the last block changes; the billing header and identity block stay:

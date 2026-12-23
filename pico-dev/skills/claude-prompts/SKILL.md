@@ -8,7 +8,7 @@ description: Knowledge base on how Claude Code builds what the model receives â€
 Measured on **Claude Code 2.1.357** (captured 2026-12-23, `claude-opus-5-5`, macOS). Docs are in `docs/` and the
 redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 
-## Ten facts
+## Key facts
 
 1. A request = `system[]` (billing header, identity line, **main prompt ~5k chars**) + `tools[]` (~30k chars) +
    `messages[]` (reminders ~5k, plus a mid-conversation `role: "system"` turn ~33k). The main prompt is ~7% of it.
@@ -25,6 +25,9 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 9. `--bare` is the smallest request (~0.9k tokens) but needs an API key, and tool descriptions shrink to one line.
 10. The Piebald catalog (2.1.350) matches the core prompt sentences but lags on newer text (e.g. Bash 4/13 lines).
     Trust `evidence/` for what is sent now, and the catalog for variants and history.
+11. `-p` vs interactive: nothing tells a `-p` model it is non-interactive. `AskUserQuestion`, plan-mode tools and
+    `EndConversation` are simply absent. The prompt still says "confirm first" / "ask the user", and in plan mode
+    "Ask the user with AskUserQuestion", which is impossible in `-p`.
 
 ## Where to look
 
@@ -40,7 +43,8 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 | What does each CLI flag remove or keep, and how big is the result? | [docs/08-cli-flags-and-overrides.md](docs/08-cli-flags-and-overrides.md) |
 | How is the Piebald catalog organised? How does this fork stay in sync? | [docs/09-this-repo.md](docs/09-this-repo.md) |
 | How to re-capture after a Claude Code update | [docs/10-capture-method.md](docs/10-capture-method.md) |
-| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
+| What differs in `-p` (headless/SDK) vs interactive? AskUserQuestion, plan mode, background runs | [docs/11-print-vs-interactive.md](docs/11-print-vs-interactive.md) |
+| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), [modes.md](evidence/2.1.357/modes.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
 
 ## Rules when answering from this skill
 

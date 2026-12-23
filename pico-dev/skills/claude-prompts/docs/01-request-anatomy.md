@@ -28,7 +28,8 @@ POST /v1/messages
 | System turn | ~33k (skills list alone 19,099) | ~31.5k | No |
 | Reminders in first user message | 5,031 | 5,031 | Only git status, and only in `-p` |
 
-So the default system prompt is **about 7% of what is sent before the user's first word**.
+So the default system prompt is **about 7% of what is sent before the user's first word**. For every `-p` vs
+interactive difference (tools, plan mode, background runs) see [11](11-print-vs-interactive.md).
 Details per part: [02 system prompt](02-system-prompt.md), [03 tools](03-tools.md),
 [04 context and reminders](04-context-and-reminders.md).
 

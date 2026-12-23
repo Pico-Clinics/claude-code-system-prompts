@@ -178,7 +178,7 @@ class SummarizeTests(unittest.TestCase):
 
     def test_writes_all_files_without_leaks(self) -> None:
         files = self.summarize()
-        self.assertEqual(set(files), {"matrix.md", "system-prompt-print.md", "system-prompt-interactive.md",
+        self.assertEqual(set(files), {"matrix.md", "modes.md", "system-prompt-print.md", "system-prompt-interactive.md",
                                       "context-print.md", "context-interactive.md", "tools-print.md",
                                       "tools-interactive.md"})
         for name, text in files.items():
@@ -188,6 +188,37 @@ class SummarizeTests(unittest.TestCase):
 
     def test_output_is_deterministic(self) -> None:
         self.assertEqual(self.summarize(), self.summarize())
+
+
+class ModesTests(unittest.TestCase):
+    PLAN = ("Plan mode is active. The user indicated that they do not want you to execute yet.\n\n"
+            "Ask the user with AskUserQuestion rather than assume what they want.\n")
+
+    def runs(self) -> dict:
+        def req(tools: list[str], turn: str) -> "cap.Request":
+            body = request(system_turn=turn)
+            body["tools"] = [{"name": n, "description": f"{n} tool", "input_schema": {"type": "object"}} for n in tools]
+            return cap.Request(body, {"anthropic-beta": "a,b"})
+        deferred = "The following deferred tools are now available via ToolSearch:\nExitPlanMode\n\n"
+        return {
+            "print-default": [req(["Bash", "Read"], SYSTEM_TURN)],
+            "interactive-default": [req(["AskUserQuestion", "Bash", "Read"], deferred + SYSTEM_TURN)],
+            "print-plan-mode": [req(["Bash", "Read"], SYSTEM_TURN + "\n\n" + self.PLAN)],
+            "interactive-plan-mode": [req(["AskUserQuestion", "Bash", "Read"], deferred + SYSTEM_TURN + "\n\n" + self.PLAN)],
+        }
+
+    def test_reports_tools_missing_in_print_mode(self) -> None:
+        text = cap.render_modes("9.9.9", self.runs())
+        self.assertIn("| `AskUserQuestion` | absent | up front |", text)
+        self.assertIn("| `ExitPlanMode` | absent | deferred |", text)
+
+    def test_flags_plan_note_naming_an_absent_tool(self) -> None:
+        text = cap.render_modes("9.9.9", self.runs())
+        self.assertRegex(text, r"`-p`: plan-mode note .* mentions AskUserQuestion: yes \(tool absent\)")
+        self.assertRegex(text, r"interactive: plan-mode note .* mentions AskUserQuestion: yes \(tool up front\)")
+
+    def test_split_parts_recognises_plan_mode(self) -> None:
+        self.assertEqual([p.key for p in cap.split_parts(self.PLAN)], ["plan-mode"])
 
 
 class SkillIntegrityTests(unittest.TestCase):

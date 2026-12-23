@@ -26,7 +26,7 @@ In **this** repo `.claude/` is gitignored by upstream's `.gitignore`, which is w
 ## Refresh the evidence after a Claude Code update
 
 ```bash
-python3 -I pico-dev/scripts/capture.py run         # ~1 minute, 19 scenarios
+python3 -I pico-dev/scripts/capture.py run         # ~1.5 minutes, 23 scenarios
 python3 -I pico-dev/scripts/capture.py summarize   # → skills/claude-prompts/evidence/<version>/
 ```
 

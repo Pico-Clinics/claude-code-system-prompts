@@ -35,6 +35,9 @@ Trimmed = `--system-prompt X --tools "Bash,Read,Edit" --strict-mcp-config --disa
 | `--setting-sources project` or `""` | User settings gone, so auto-memory **turns on** (+2.7k `# Memory` section), user-scope MCP servers go, `defaultMode` falls back. CLAUDE.md as in [04](04-context-and-reminders.md) | CLAUDE.md effect not documented for the CLI ([memory-doc]) |
 | `--exclude-dynamic-system-prompt-sections` | Fast mode line and skill bullet **removed** from `system[2]` (−345 chars); not found elsewhere in the request | "Move per-user context, such as the auto memory location, … into the first user message"; ignored with `--system-prompt` ([cli-ref]) |
 | `--bare` | `system[2]` = `CWD: …\nDate: …`; 3 tools with one-line descriptions; no system turn, no reminders, no CLAUDE.md. Needs `ANTHROPIC_API_KEY` | Skips hooks, skills, commands, subagents, MCP, auto memory, CLAUDE.md; API key only ([cli-ref], [headless]) |
+| `--permission-mode plan` | Adds a plan-mode note to the system turn; tools and `system[2]` unchanged. In `-p` the note still says "Ask the user with AskUserQuestion" though that tool is absent ([11](11-print-vs-interactive.md)) | Permission mode choices include `plan` (`claude --help`) |
+| `--permission-prompts none` (`-p`) | Identical request: it changes who answers permission prompts, not the prompt | `claude --help` |
+| `-p --input-format stream-json` | Same as plain `-p`, except Bash's default background timeout is 30 min (not 10) | [headless] |
 | `--agents JSON` | Adds custom subagents (not captured) | [subagents-doc] |
 
 The **identity line** (`system[1]`) cannot be removed by any flag ([01](01-request-anatomy.md)).

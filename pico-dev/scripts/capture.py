@@ -56,6 +56,7 @@ class Scenario:
     args: tuple[str, ...]
     note: str
     env: tuple[tuple[str, str], ...] = ()
+    stdin: str = ""  # print mode only: sent on stdin instead of the positional prompt
 
 
 def scenarios(prompt_file: Path) -> list[Scenario]:
@@ -66,20 +67,28 @@ def scenarios(prompt_file: Path) -> list[Scenario]:
         ("system-prompt-file", ("--system-prompt-file", str(prompt_file)), "Default prompt replaced from a file"),
         ("trimmed", ("--system-prompt", CUSTOM, *TRIM), "Replaced prompt plus every trimming flag"),
     ]
-    print_only = [
-        ("system-prompt-and-append", ("--system-prompt", CUSTOM, "--append-system-prompt", APPEND),
-         "Replaced prompt plus appended text"),
-        ("tools-subset", ("--tools", "Bash,Read,Edit"), "Only three built-in tools"),
-        ("strict-mcp", ("--strict-mcp-config",), "No MCP servers from config files or plugins"),
-        ("no-slash-commands", ("--disable-slash-commands",), "No skills or slash commands"),
-        ("setting-sources-user", ("--setting-sources", "user"), "Only user settings"),
-        ("setting-sources-project", ("--setting-sources", "project"), "Only project settings"),
-        ("setting-sources-none", ("--setting-sources", ""), "No settings files"),
-        ("exclude-dynamic", ("--exclude-dynamic-system-prompt-sections",), "Per-machine sections moved out"),
-        ("bare", ("--bare",), "Minimal mode (dummy API key, localhost only)", (("ANTHROPIC_API_KEY", DUMMY_KEY),)),
-    ]
     out = [Scenario(f"{mode}-{n}", mode, a, d) for mode in ("print", "interactive") for n, a, d in both]
-    out += [Scenario(f"print-{s[0]}", "print", s[1], s[2], s[3] if len(s) > 3 else ()) for s in print_only]
+    out += [
+        Scenario("print-system-prompt-and-append", "print", ("--system-prompt", CUSTOM, "--append-system-prompt", APPEND),
+                 "Replaced prompt plus appended text"),
+        Scenario("print-tools-subset", "print", ("--tools", "Bash,Read,Edit"), "Only three built-in tools"),
+        Scenario("print-strict-mcp", "print", ("--strict-mcp-config",), "No MCP servers from config files or plugins"),
+        Scenario("print-no-slash-commands", "print", ("--disable-slash-commands",), "No skills or slash commands"),
+        Scenario("print-setting-sources-user", "print", ("--setting-sources", "user"), "Only user settings"),
+        Scenario("print-setting-sources-project", "print", ("--setting-sources", "project"), "Only project settings"),
+        Scenario("print-setting-sources-none", "print", ("--setting-sources", ""), "No settings files"),
+        Scenario("print-exclude-dynamic", "print", ("--exclude-dynamic-system-prompt-sections",),
+                 "Per-machine sections moved out"),
+        Scenario("print-bare", "print", ("--bare",), "Minimal mode (dummy API key, localhost only)",
+                 (("ANTHROPIC_API_KEY", DUMMY_KEY),)),
+        Scenario("print-stream-json", "print", ("--input-format", "stream-json", "--output-format", "stream-json",
+                                                 "--verbose"), "SDK-style streaming input (prompt on stdin)",
+                 stdin=json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n"),
+        Scenario("print-permission-prompts-none", "print", ("--permission-prompts", "none"),
+                 "Nobody answers permission prompts"),
+        Scenario("print-plan-mode", "print", ("--permission-mode", "plan"), "Plan permission mode"),
+        Scenario("interactive-plan-mode", "interactive", ("--permission-mode", "plan"), "Plan permission mode"),
+    ]
     return out
 
 
@@ -174,10 +183,11 @@ def run_one(stub: _Stub, sc: Scenario, model: str, sink: Path, timeout: int) -> 
     env = clean_env(sc, f"http://127.0.0.1:{stub.server_address[1]}")
     cmd = ["claude", "hi", "--model", model, *sc.args]
     if sc.mode == "print":
-        cmd = ["claude", "-p", "hi", "--model", model, "--no-session-persistence", *sc.args]
+        cmd = ["claude", "-p", *([] if sc.stdin else ["hi"]), "--model", model, "--no-session-persistence", *sc.args]
+        stdin: dict = {"input": sc.stdin} if sc.stdin else {"stdin": subprocess.DEVNULL}
         try:
-            res = subprocess.run(cmd, cwd=REPO_ROOT, env=env, stdin=subprocess.DEVNULL,
-                                 capture_output=True, text=True, timeout=timeout)
+            res = subprocess.run(cmd, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=timeout,
+                                 **stdin)
             log = f"exit {res.returncode}\n{res.stdout[-2000:]}{res.stderr[-2000:]}"
         except subprocess.TimeoutExpired:
             log = "timeout"
@@ -243,6 +253,7 @@ SLUG_RE = re.compile(r"-Users-[A-Za-z0-9._]+?(?=-|/|$)", re.M)
 USER = os.environ.get("USER", "")
 USER_RE = re.compile(rf"\b{re.escape(USER)}\b", re.I) if len(USER) >= 3 else None
 GIT_USER_RE = re.compile(r"^Git user: .*$", re.M)
+PLAN_FILE_RE = re.compile(r"(\.claude/plans/)[\w.<>-]+\.md")  # random per session: noise, not data
 # Addresses Claude Code itself writes into prompts and that are not personal.
 SAFE_EMAILS = {"noreply@anthropic.com"}
 
@@ -255,6 +266,7 @@ def redact(text: str) -> str:
     text = HOME_RE.sub("~", text)
     text = SLUG_RE.sub("-Users-<USER>", text)
     text = GIT_USER_RE.sub("Git user: <GIT_USER>", text)
+    text = PLAN_FILE_RE.sub(r"\1<PLAN_FILE>.md", text)
     return USER_RE.sub("<USER>", text) if USER_RE else text
 
 
@@ -278,6 +290,7 @@ PART_MARKERS = [
     ("skills", r"^The following skills are available for use with the Skill tool"),
     ("mcp-skills", r"^The skills below are served by MCP servers"),
     ("permission-mode", r"^While [\w ]+ mode is active"),
+    ("plan-mode", r"^Plan mode is active"),
     ("date", r"^Today's date is"),
     ("claude-md", r"^Codebase and user instructions are shown below"),
     ("user-context", r"^As you answer the user's questions"),
@@ -575,6 +588,165 @@ def render_tools(version: str, mode: str, runs: dict[str, list[Request]]) -> str
     return "\n".join(out)
 
 
+# --------------------------------------------------------------------------- print vs interactive
+
+def listed_names(part_text: str) -> list[str]:
+    """Names from '- name: description' lines (skills and agent lists)."""
+    return [ln[2:].split(":", 1)[0] for ln in part_text.splitlines() if re.match(r"^- [^:\s][^:]*:", ln)]
+
+
+def deferred_names(r: Request) -> list[str]:
+    parts = r.parts("deferred-tools")
+    if not parts:
+        return []
+    names = []
+    for ln in parts[0].text.splitlines()[1:]:
+        if ln.startswith("The following MCP"):  # "servers still connecting" note: server names, not tools
+            break
+        if ln.strip():
+            names.append(ln.split(":", 1)[0].strip())
+    return names
+
+
+def available(r: Request, tool: str) -> str:
+    if any(t.get("name") == tool for t in r.tools):
+        return "up front"
+    if tool in deferred_names(r):
+        return "deferred"
+    if tool in r.added_tools:
+        return "added"
+    return "absent"
+
+
+def _only(a: list[str], b: list[str]) -> tuple[str, str]:
+    fmt = lambda xs: ", ".join(f"`{x}`" for x in xs) or "—"  # noqa: E731
+    return fmt(sorted(set(a) - set(b))), fmt(sorted(set(b) - set(a)))
+
+
+def mentions(r: Request, phrase: str) -> list[str]:
+    where = [f"system[{i}]" for i, b in enumerate(r.system) if phrase in b.get("text", "")]
+    where += [f"tool `{t.get('name')}`" for t in r.tools if phrase in t.get("description", "")]
+    where += [f"{p.key} part" for p in r.turn_parts + r.reminder_parts if phrase in p.text]
+    return where
+
+
+def render_modes(version: str, runs: dict[str, list[Request]]) -> str:
+    out = [f"# Print (`-p`) vs interactive — Claude Code {version}", "",
+           "Generated from the first request of `print-default` and `interactive-default` (plus the plan-mode and "
+           "stream-json scenarios), redacted. Everything not listed here is identical.", ""]
+    P = main_request(runs.get("print-default", []))
+    I = main_request(runs.get("interactive-default", []))
+    if P is None or I is None:
+        return "\n".join(out + ["_Needs both `print-default` and `interactive-default` captures._", ""])
+    pb, ib = set(P.headers.get("anthropic-beta", "").split(",")), set(I.headers.get("anthropic-beta", "").split(","))
+    rows = [
+        ("Billing header", P.system[0].get("text", "") if P.system else "", I.system[0].get("text", "") if I.system else ""),
+        ("Identity line (`system[1]`)", P.identity, I.identity),
+        ("Main prompt (`system[2]`) chars", chars(len(P.main_prompt)), chars(len(I.main_prompt))),
+        ("Tools up front, only in this mode", *_only([t["name"] for t in P.tools], [t["name"] for t in I.tools])),
+        ("Deferred tools, only in this mode", *_only(deferred_names(P), deferred_names(I))),
+        ("Skills listed, only in this mode", *_only(listed_names("\n".join(p.text for p in P.parts("skills"))),
+                                                    listed_names("\n".join(p.text for p in I.parts("skills"))))),
+        ("Agent types, only in this mode", *_only(listed_names("\n".join(p.text for p in P.parts("agent-types"))),
+                                                  listed_names("\n".join(p.text for p in I.parts("agent-types"))))),
+        ("`thinking`", json.dumps(P.body.get("thinking")), json.dumps(I.body.get("thinking"))),
+        ("`anthropic-beta`, only in this mode", *_only(sorted(pb), sorted(ib))),
+    ]
+    out += ["## At a glance", "", "| Item | `-p` | interactive |", "|---|---|---|"]
+    out += [f"| {k} | {redact(a)} | {redact(b)} |" for k, a, b in rows]
+    out += ["", "## Who can the model ask?", "",
+            "| Tool | `-p` | interactive |", "|---|---|---|"]
+    for tool in ("AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "EndConversation"):
+        out.append(f"| `{tool}` | {available(P, tool)} | {available(I, tool)} |")
+    out += ["", "Where the request text names `AskUserQuestion` (besides the tool's own definition):", "",
+            f"- `-p`: {', '.join(mentions(P, 'AskUserQuestion')) or 'nowhere'}",
+            f"- interactive: {', '.join(mentions(I, 'AskUserQuestion')) or 'nowhere'}", ""]
+    out += ["## Main prompt diff (`system[2]`)", "",
+            fence(_diff(redact(P.main_prompt), redact(I.main_prompt), "print", "interactive") or "(identical)"), ""]
+    out += ["## Tool descriptions that differ", ""]
+    common = [t["name"] for t in P.tools if any(x["name"] == t["name"] for x in I.tools)]
+    any_diff = False
+    for name in common:
+        a = next(t for t in P.tools if t["name"] == name)
+        b = next(t for t in I.tools if t["name"] == name)
+        if a == b:
+            continue
+        any_diff = True
+        pa = (a.get("input_schema") or {}).get("properties") or {}
+        pb_ = (b.get("input_schema") or {}).get("properties") or {}
+        only_p, only_i = _only(list(pa), list(pb_))
+        changed = [k for k in sorted(set(pa) & set(pb_)) if pa[k] != pb_[k]]
+        out += [f"### `{name}`", "",
+                f"- Parameters only in `-p`: {only_p}; only interactive: {only_i}; "
+                f"changed: {', '.join(f'`{k}`' for k in changed) or '—'}", "",
+                fence(_diff(redact(a.get("description", "")), redact(b.get("description", "")), "print",
+                            "interactive") or "(description identical)"), ""]
+        for k in changed:
+            out += [f"`{k}` parameter description:", "",
+                    fence(_diff(redact(pa[k].get("description", "")), redact(pb_[k].get("description", "")),
+                                       "print", "interactive")), ""]
+    if not any_diff:
+        out += ["_None._", ""]
+    out += ["## Context parts", "", "| Part | Status |", "|---|---|"]
+    for key in [k for k, _ in PART_MARKERS]:
+        a = "\n".join(p.text for p in P.parts(key))
+        b = "\n".join(p.text for p in I.parts(key))
+        if not a and not b:
+            continue
+        status = "identical" if a == b else ("only `-p`" if not b else "only interactive" if not a else
+                                             f"differs ({chars(len(a))} vs {chars(len(b))} chars)")
+        out.append(f"| `{key}` | {status} |")
+    out.append("")
+    checks = [(n, main_request(runs.get(n, []))) for n in ("print-stream-json", "print-permission-prompts-none")]
+    if any(r is not None for _, r in checks):
+        out += ["## Other `-p` variants compared with plain `-p`", "",
+                "| Scenario | Identity, main prompt, deferred list, context parts | Tool definitions |", "|---|---|---|"]
+        details = []
+        for name, r in checks:
+            if r is None:
+                continue
+            same = (r.identity == P.identity and r.main_prompt == P.main_prompt
+                    and deferred_names(r) == deferred_names(P)
+                    and [x.key for x in r.turn_parts + r.reminder_parts] == [x.key for x in P.turn_parts + P.reminder_parts])
+            base = {t["name"]: t for t in P.tools}
+            changed = [t["name"] for t in r.tools if base.get(t["name"]) != t]
+            changed += [n for n in base if n not in {t["name"] for t in r.tools}]
+            out.append(f"| `{name}` | {'same as plain `-p`' if same else '**differs** (see matrix)'} "
+                       f"| {', '.join(f'`{n}` differs' for n in changed) or 'same'} |")
+            for n in changed:
+                x, y = base.get(n), next((t for t in r.tools if t["name"] == n), None)
+                if x is None or y is None:
+                    continue
+                d = _diff(redact(x.get("description", "")), redact(y.get("description", "")), "print-default", name)
+                d2 = _diff(redact(json.dumps(x.get("input_schema", {}), indent=1)),
+                           redact(json.dumps(y.get("input_schema", {}), indent=1)), "print-default schema",
+                           f"{name} schema")
+                details += [f"`{n}` in `{name}`:", "", fence("\n".join(z for z in (d, d2) if z)), ""]
+        out += [""] + details
+    PP = main_request(runs.get("print-plan-mode", []))
+    IP = main_request(runs.get("interactive-plan-mode", []))
+    if PP is not None or IP is not None:
+        out += ["## Plan mode (`--permission-mode plan`)", ""]
+        for label, r in (("`-p`", PP), ("interactive", IP)):
+            if r is None:
+                continue
+            text = "\n".join(p.text for p in r.parts("plan-mode"))
+            out += [f"- {label}: plan-mode note {chars(len(text))} chars; mentions AskUserQuestion: "
+                    f"{'yes' if 'AskUserQuestion' in text else 'no'} (tool {available(r, 'AskUserQuestion')}); "
+                    f"mentions ExitPlanMode: {'yes' if 'ExitPlanMode' in text else 'no'} "
+                    f"(tool {available(r, 'ExitPlanMode')})"]
+        out.append("")
+        if PP is not None and IP is not None:
+            a = "\n".join(p.text for p in PP.parts("plan-mode"))
+            b = "\n".join(p.text for p in IP.parts("plan-mode"))
+            out += ["Plan-mode note, `-p` → interactive:", "", fence(_diff(redact(a), redact(b), "print", "interactive")
+                                                                  or "(identical)"), ""]
+        for label, r in (("`-p`", PP), ("interactive", IP)):
+            if r is not None and r.parts("plan-mode"):
+                out += [f"Full plan-mode note ({label}):", "", fence(redact(r.parts("plan-mode")[0].text)), ""]
+    return "\n".join(out)
+
+
 def cmd_summarize(ns: argparse.Namespace) -> int:
     version = ns.version or cc_version()
     root = CAPTURES / version
@@ -586,7 +758,8 @@ def cmd_summarize(ns: argparse.Namespace) -> int:
     runs = {name: load_requests(root / name) for name in scs if (root / name).is_dir()}
     dest = EVIDENCE / version
     dest.mkdir(parents=True, exist_ok=True)
-    files = {"matrix.md": render_matrix(version, meta.get("model", "?"), runs, scs)}
+    files = {"matrix.md": render_matrix(version, meta.get("model", "?"), runs, scs),
+             "modes.md": render_modes(version, runs)}
     for mode in ("print", "interactive"):
         files[f"system-prompt-{mode}.md"] = render_system(version, mode, runs)
         files[f"context-{mode}.md"] = render_context(version, mode, runs)
