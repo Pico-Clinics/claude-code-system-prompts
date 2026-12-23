@@ -23,15 +23,20 @@ catalog lags behind.
    - `print-memory-agent-*` are step scenarios too. The stub answers the first main request with an Agent call
      (`general-purpose`, `Explore` or `fork`), so the subagent's own first request is captured.
    - `print-agent-custom-as-subagent` and `print-nested-agents*` are step scenarios as well. A scripted reply marked
-     `sub:` answers a subagent's first request (marked `cc_is_subagent=true`, no assistant turn yet), which is how a
-     subagent spawns the next layer. `:foreground` sets `run_in_background: false`, so the layers start in order.
-     Unmarked replies go to the main agent only.
-   - `*-agent-*` (other than `print-memory-agent-*`) run the session as an agent: a probe agent defined with
-     `--agents` JSON and chosen with `--agent`, or a built-in. `*-agent-baseline` passes the probe's prompt text with
-     `--system-prompt` in the same run, for an exact comparison.
+     `sub:` answers a subagent's first request, which is how a subagent spawns the next layer. That request is marked
+     `cc_is_subagent=true` and has no assistant turn of its own yet: a fork's starts with a copy of its parent's
+     conversation, up to the parent's Agent call. `:foreground` sets `run_in_background: false`, so the layers start in
+     order. Unmarked replies go to the main agent only.
+   - Each step scenario states how many subagents it starts, and the run fails if another number of first subagent
+     requests is captured. A refused Agent call, or a renamed `cc_is_subagent` marker, would otherwise pass unnoticed.
+   - `print-agent-custom*`, `print-agent-<built-in>` and `interactive-agent-custom` run the session as an agent: a
+     probe agent defined with `--agents` JSON and chosen with `--agent`, or a built-in. `*-agent-baseline` passes the
+     probe's prompt text with `--system-prompt` in the same run, for an exact comparison.
    - `*-memory*` point auto-memory at a new temp folder holding a seeded `MEMORY.md` and one topic file. They pass
      `autoMemoryEnabled` (`true`, or `false` in `*-memory-off`) and `autoMemoryDirectory` in the per-run
      `--settings`, so the user's setting and memory files play no part. The folder goes to the Trash after the run.
+     The run fails if the seeded index line is missing from the first main request (or, with memory off, present), or
+     if an index from another folder shows up.
    - Servers in a repo-root `.mcp.json` are left out with a per-run `--settings '{"disabledMcpjsonServers": […]}'`:
      interactive mode would wait at their approval dialog, and they aren't Claude Code defaults. Nothing is saved.
    - Interactive scenarios run under a pseudo-terminal (`script -q /dev/null claude …`). They are stopped once requests
@@ -42,7 +47,7 @@ catalog lags behind.
    written.
    No request body reaches Anthropic, because Messages API calls go to the stub. Claude Code's own telemetry and
    feature-flag traffic is not redirected.
-4. `run` writes, per scenario, the raw requests, `run.log` and `status.json` (request count, failed steps, every
+4. `run` writes, per scenario, the raw requests, `run.log` and `status.json` (request count, problems, every
    step's outcome), plus `stderr.log` for the stream-json step scenarios. One failed scenario
    doesn't stop the run, but `run` exits non-zero when any scenario failed.
 5. `summarize` picks the **first** request carrying the user's `hi`. It skips the interactive quota probe, the retries
@@ -59,7 +64,7 @@ catalog lags behind.
 ## Commands (from the source repo root)
 
 ```bash
-python3 -I pico-dev/scripts/capture.py scenarios                       # list the 85 scenarios
+python3 -I pico-dev/scripts/capture.py scenarios                       # list the 86 scenarios
 python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~5 min); raw → pico-dev/.captures/<ver>/
 python3 -I pico-dev/scripts/capture.py run --scenario print-default    # one scenario (repeatable)
 python3 -I pico-dev/scripts/capture.py summarize                       # redacted evidence → skills/claude-prompts/evidence/<ver>/
@@ -90,11 +95,13 @@ Applied to everything written outside `.captures/`:
 | `Git user: …` | `Git user: <GIT_USER>` |
 | Plan-file names (`~/.claude/plans/<random>.md`, random per session) | `<PLAN_FILE>` |
 | CLAUDE.md bodies | `<CLAUDE_MD: N chars>` |
+| `MEMORY.md` index lines, except the one `capture.py` seeds | `<MEMORY_LINE: N chars>`, whatever their prefix |
 | `# userEmail` context | `<USER_EMAIL_CONTEXT>` |
 | `metadata.user_id` | not written |
 | Skill and MCP-server descriptions | names and sizes only |
 
-`summarize` refuses to write any evidence (exit 1) when its leak check still finds something. `check-leaks PATH…`
+`summarize` refuses to write any evidence (exit 1) when its leak check still finds something, or when a context part
+it doesn't recognise mentions auto-memory (a reworded reminder opening would otherwise print the index whole). `check-leaks PATH…`
 flags emails, UUIDs (account and session ids), 64-hex device ids, home and temp paths, `-Users-<name>` slugs,
 `Git user:` names and the local username in every file under the paths, except `.captures/`, `__pycache__/`, `.git/`
 and binary files. It fails on a missing path, and it can't recognise CLAUDE.md text: check that by eye. Raw captures in

@@ -4,7 +4,9 @@
 # --system-prompt and --system-prompt-file (also as --opt=value): claude-pico sets the system prompt itself, so it
 # exits 2 rather than guess which one claude would use. It exits 1 if the chosen prompt file is missing or empty. It
 # warns on stderr, then runs anyway, when `claude --version` isn't the version the prompts were reviewed for, and when
-# --agent is passed: the prompt file then replaces the agent's own prompt, though the agent still sets the tools.
+# --agent is passed: the prompt file then replaces the agent's own prompt, though the agent still sets the tools, and
+# the model unless --model is given. An agent set by the "agent" setting is not detected (no warning), and like -p, an
+# --agent that is really another option's value (e.g. --append-system-prompt --agent) is a false positive.
 set -euo pipefail
 reviewed=2.1.357  # the Claude Code version prompts/*.md were reviewed for; equals REVIEWED in tests/test_prompt.py
 src=$(realpath "${BASH_SOURCE[0]}")  # on its own line, so a failing realpath stops the script under set -e
@@ -25,7 +27,8 @@ done
 [[ -s $prompt ]] || { echo "claude-pico: prompt file is empty: $prompt" >&2; exit 1; }
 if [[ -n $agent ]]; then
   echo "claude-pico: --agent: ${prompt##*/} replaces the agent's own prompt; the agent still sets the tools, and the" \
-       "model unless --model is given. For the agent's own prompt, run plain claude --agent." >&2
+       "model unless --model is given. For a custom agent's own prompt, run plain claude --agent (built-ins such as" \
+       "Explore get the native main prompt there)." >&2
 fi
 version=$(claude --version 2>/dev/null) || version=  # a failure warns below instead of stopping under set -e
 version=${version%%[[:space:]]*}  # the first word: "2.1.357 (Claude Code)" -> 2.1.357

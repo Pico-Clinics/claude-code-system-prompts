@@ -6,9 +6,11 @@ settings and points it at a new folder holding a one-line `MEMORY.md` index, whi
 own setting and memory files play no part.
 
 These scenarios were captured later than the rest of the 2.1.357 evidence, and that session got less from the claude.ai
-account. Only 4 `anthropic-skills:*` entries came, with names only, and the claude.ai Docs connector didn't load. So in
-[matrix.md](../evidence/2.1.357/matrix.md) their skills list and deferred tools are smaller than in the other rows.
-Memory doesn't cause this: `print-memory-off` shows the same.
+account: the claude.ai Docs connector didn't load, and fewer skills came. So in
+[matrix.md](../evidence/2.1.357/matrix.md) their skills list (8,054 chars in `-p` and 9,198 interactive, against
+19,099 and 20,243) and deferred tools are smaller than in the other rows. The raw capture shows only 4 of the 15
+`anthropic-skills:*` entries, with names only (not in the evidence files). Memory doesn't cause this:
+`print-memory-off` and `interactive-memory-off` show the same.
 
 ## On or off
 
@@ -35,9 +37,9 @@ Memory doesn't cause this: `print-memory-off` shows the same.
 | Tools | None added: memory uses Read, Write and Edit, and the tool definitions equal `print-default`'s | — | Same |
 
 So with a replaced prompt and memory on, the model still gets the index and the folder path, and can Read topic
-files. It isn't told how to save memories or in what format (measured). Apart from the reminder's own header, no text in the
-request is about auto-memory. To keep
-saving, put your own instructions in the prompt (inferred). The native text is in memory.md.
+files. It isn't told how to save memories or in what format (measured). Apart from the reminder's own header, no text
+in the request is about auto-memory. To keep saving, put your own instructions in the prompt (inferred). The native
+text is in [memory.md](../evidence/2.1.357/memory.md#the--memory-section-print-memory).
 
 ## Subagents
 
@@ -47,9 +49,13 @@ subagent's first request, which Claude Code marks `cc_is_subagent=true` in `syst
 | Subagent | Its `system[2]` | `# Memory` section | `MEMORY.md` index | Read / Write / Edit |
 |---|---|---|---|---|
 | `general-purpose` | Its own (5,320 chars), the same when the main prompt is replaced | No | **Yes**, the same reminder | All three |
-| `Explore` | Its own (3,639 chars) | No | No | Read only (it also has Bash) |
+| `Explore` | Its own (3,639 chars) | No | No | Read only, of 7 tools (below) |
 | `fork` | The parent's, byte for byte, so with `--system-prompt-file` it runs on that file | Only if the parent has it | Yes, in the history it inherits | All three |
 
+- **Explore's tools.** Its agent-list entry gives it "All tools except Agent, …, Edit, Write, NotebookEdit", which
+  leaves Bash in ([context-print](../evidence/2.1.357/context-print.md)). Run as the main session it loses Agent,
+  Edit and Write and keeps Bash (`print-agent-explore`, [agents.md](../evidence/2.1.357/agents.md)). The evidence
+  doesn't list the subagent's 7 tools. The raw capture has Bash among them (not in the evidence files).
 - **Not documented.** The docs' list of what a non-fork subagent starts with (its own prompt, the task, CLAUDE.md,
   git status, preloaded skills, a sibling roster) doesn't mention auto-memory ([subagents][sub-startup]). Yet
   `general-purpose` gets the index (measured).

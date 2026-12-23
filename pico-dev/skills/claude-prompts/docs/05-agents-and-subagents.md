@@ -21,8 +21,10 @@ skills its `skills:` field names (measured, [15](15-agent-as-main-session.md)). 
 `--agent`, the same agent gets neither.
 
 Subagents can spawn subagents, up to three layers by default (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; documented).
-Measured: `general-purpose` keeps the Agent tool at layers 1 and 2 and loses it at layer 3. `Explore` never has it
-([15](15-agent-as-main-session.md)).
+Measured: `general-purpose` keeps the Agent tool at layers 1 and 2 and loses it at layer 3
+([15](15-agent-as-main-session.md)). `Explore` lacks it: its agent-list entry excludes Agent
+([context-print](../evidence/2.1.357/context-print.md)), and run as the main session it loses Agent, Edit and Write
+(`print-agent-explore`, [agents.md](../evidence/2.1.357/agents.md)).
 
 ## What the main agent sees about agents
 
@@ -51,7 +53,8 @@ description, a separate page from the agent's system prompt.
 
 The catalog's [working-as-subagent] (131 tokens) tells a launched subagent that "It reads your final report and none of
 your other work". In the `print-memory-agent-*` captures `general-purpose` has this `# Working as a subagent` section in
-its `system[2]`. `Explore` and `fork` don't (measured, [memory.md](../evidence/2.1.357/memory.md)).
+its `system[2]`. `Explore` and `fork` don't (measured, that column of "Where the memory text goes" in
+[memory.md](../evidence/2.1.357/memory.md)).
 
 Auto-memory reaches subagents unevenly. `general-purpose` gets the `MEMORY.md` index but not the `# Memory`
 instructions, `Explore` gets neither, and a fork gets what its parent has (measured, [14](14-auto-memory.md)).

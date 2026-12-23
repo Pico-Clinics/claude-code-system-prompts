@@ -57,10 +57,11 @@ alias cpico=<clone>/pico-dev/bin/claude-pico   # in your shell rc; not `cc`, whi
     For a different prompt, run plain `claude`.
   - It exits 1 if the prompt file is missing or empty.
   - **`--agent X` gets our prompt, not `X`'s.** Our file replaces the agent's prompt, while the agent still sets the
-    tools, and the model unless `--model` is given. The launcher warns once on stderr and still runs (measured,
-    [docs/15](../skills/claude-prompts/docs/15-agent-as-main-session.md)). For `X`'s own prompt, run plain
+    tools (measured, `print-agent-custom-tools-system-prompt-file`), and the model unless `--model` is given
+    (documented). The launcher warns once on stderr and still runs
+    ([docs/15](../skills/claude-prompts/docs/15-agent-as-main-session.md)). For `X`'s own prompt, run plain
     `claude --agent X`. A built-in such as `Explore` keeps the native prompt even under plain `claude`, so with the
-    launcher it means our prompt plus Explore's read-only tools.
+    launcher it means our prompt plus Explore's tools (no Agent, Edit or Write).
 - **Version check.** If `claude --version` isn't the reviewed version (`reviewed=` in the launcher), it prints one
   warning on stderr and starts anyway. See [After a Claude Code update](#after-a-claude-code-update).
 - **New conversations only** (documented, `claude --help`).
@@ -106,22 +107,28 @@ python3 -I pico-dev/scripts/capture.py run --prompt-file pico-dev/prompts/genera
 python3 -I pico-dev/scripts/capture.py run --prompt-file pico-dev/prompts/print.md \
   --scenario print-system-prompt-file --scenario print-memory-system-prompt-file \
   --scenario print-memory-agent-general-purpose-system-prompt-file \
-  --scenario print-memory-agent-explore-system-prompt-file --scenario print-memory-agent-fork-system-prompt-file
+  --scenario print-memory-agent-explore-system-prompt-file --scenario print-memory-agent-fork-system-prompt-file \
+  --scenario print-agent-custom-system-prompt-file --scenario print-agent-custom-tools-system-prompt-file
 ```
 
 - `system[2]` is byte-for-byte identical to the file sent, and the identity line is the native one for its mode.
-- The tools up front equal the evidence rows for `--system-prompt-file` ([matrix][matrix]): 12 tools and 28,792 chars
-  interactive, 13 and 30,784 in `-p`. CLAUDE.md is present in both. Git status is present interactive and absent in
-  `-p`.
+- The tools up front equal each scenario's evidence row ([matrix][matrix]): 12 tools and 28,792 chars interactive,
+  13 and 30,784 in `-p`. Two kinds of run differ, as in the evidence:
+  - the stream-json `print-memory-agent-*-system-prompt-file` runs measure 30,786, since Bash's timeout text differs
+    in stream-json
+  - `print-agent-custom-tools-system-prompt-file` has only the agent's tools
+- CLAUDE.md is present in both modes. Git status is present interactive and absent in `-p`.
 - With memory on, the main request has no `# Memory` section but carries the `MEMORY.md` reminder. The fork runs on
   `print.md`. `general-purpose` and Explore run on their own prompts ([memory][memory]).
 - Two differences from the evidence. Both come from the claude.ai account, which served less in this session:
-  - **Skills list:** 9,198 chars interactive and 8,054 in `-p`, against 20,243 and 19,099. Only 4 of the 15
-    `anthropic-skills:*` entries came, names only (100 chars against 11,134).
+  - **Skills list:** 9,198 chars interactive and 8,054 in `-p`, against 20,243 and 19,099. The 15
+    `anthropic-skills:*` entries take 11,134 chars in the evidence. In the raw capture only 4 came, names only
+    (100 chars; not in the evidence files).
   - **Docs connector (`-p`):** no `mcp__claude_ai_Claude_Docs__*` tools (3 added, 5 deferred in the evidence), and
     1,896 chars of MCP instructions against 3,800. That connector didn't load.
 
-  Neither comes from the prompt file. A native capture made the same day, `print-memory-off`, shows both gaps.
+  Neither comes from the prompt file. Native captures made the same day show both: `print-memory-off` the `-p`
+  skills list and the connector, `interactive-memory-off` the interactive skills list (9,198).
 
 ## After a Claude Code update
 

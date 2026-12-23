@@ -21,31 +21,32 @@ so the two compare exactly.
 | Agent | `system[2]` | Tools | Other context |
 |---|---|---|---|
 | Custom, no `tools` field | **The agent's prompt alone**. No subagent notes are appended | Same as a plain session | Same as `--system-prompt`, plus the agent itself in the agent list (below) |
-| Custom, `tools: [Read, Grep]` | The agent's prompt | Exactly those | No agent list and no skills list. MCP server instructions are **still sent** (1,896 chars) with no MCP tools to use. No attribution reminder (inferred: neither run that lacks it has Bash) |
-| Custom, `tools: [Agent(Explore), Read]` | The agent's prompt | Agent, Read | The agent list offers only `Explore` |
-| Custom, empty `prompt` | **Native** | Same | Same as no agent at all, git status included (also documented) |
+| Custom, `tools: [Read, Grep]` | The agent's prompt | Those two plus `DeferredToolPlaceholder` ([03](03-tools.md)): 3 tools | No agent list and no skills list. MCP server instructions are **still sent** (1,896 chars) with no MCP tools to use. No attribution reminder (inferred: neither run that lacks it has Bash) |
+| Custom, `tools: [Agent(Explore), Read]` | The agent's prompt | Agent, Read and `DeferredToolPlaceholder` | The agent list offers only `Explore` |
+| Custom, empty `prompt` | **Native** | Same | As with no agent, git status included (also documented), except that the agent list still offers `pico-probe` (12 types, not 11) |
 | Built-in `Explore` or `Plan` | **Native main prompt**, not their own | Minus Agent, Edit, Write | No agent list |
 | Built-in `general-purpose` | Native | Same | Identical to a plain session |
 
 - **Git status:** the same as with `--system-prompt`. A custom agent's session drops it in `-p` (also documented) and
   keeps it interactive.
-- **Identity line:** unchanged in every run.
+- **Identity line:** `--agent` never changes it. `--append-system-prompt` still does in `-p`, as without an agent
+  (`print-agent-custom-append`, [08](08-cli-flags-and-overrides.md)).
 
 ## Compared with `--system-prompt` (measured)
 
 A custom agent with no `tools` field sends the **same request** as `--system-prompt` with its prompt text, in both
-modes, with one exception:
-- **It lists itself.** The agent shows up in "Available agent types" (+53 chars for a one-line description), so the
-  model can spawn a copy of it.
-- **Spawned, it runs as a subagent.** Its prompt then gets 1,660 chars of subagent notes appended: "Messages from the
-  agent that launched you…", absolute paths, no report files, privacy (text in agents.md).
+modes, with one exception: **it lists itself.** The agent shows up in "Available agent types" (+53 chars for a
+one-line description), so the model can spawn a copy of it.
+
+Spawned that way, it runs as a subagent: its prompt then gets 1,660 chars of subagent notes appended ("Messages from
+the agent that launched you…", absolute paths, no report files, privacy; text in agents.md).
 
 ## Combining flags (measured)
 
 | With `--agent <custom>` | Result |
 |---|---|
 | `--append-system-prompt Y` | The agent's prompt, a blank line, then `Y` |
-| `--system-prompt` / `--system-prompt-file` | **Replaces the agent's prompt.** The agent still sets the tools and the agent list |
+| `--system-prompt` / `--system-prompt-file` | **Replaces the agent's prompt.** The agent still sets the agent list, and the tools: `tools: [Read, Grep]` still gives 3 tools (`print-agent-custom-tools-system-prompt-file`) |
 | `--model M` | `M` wins over the agent's `model: sonnet`. Without `--model` the agent's model applies (documented) |
 
 Not documented: the docs don't say which wins between `--system-prompt` and `--agent`, or what a built-in does to
@@ -67,8 +68,8 @@ the prompt.
 - **Project `.mcp.json` servers** load as in any session (documented). The captures leave them out
   ([10](10-capture-method.md)).
 - **Auto-memory:** not captured with `--agent`. The docs say "project memory still load[s] through the normal message
-  flow". So, as with `--system-prompt`, expect the `MEMORY.md` index without the `# Memory` instructions (inferred,
-  [14](14-auto-memory.md)).
+  flow" ([subagents][sub-session]). So, as with `--system-prompt`, expect the `MEMORY.md` index without the
+  `# Memory` instructions (inferred, [14](14-auto-memory.md)).
 
 ## Nested subagents
 
@@ -107,11 +108,13 @@ The source repo keeps `claude-pico` on `--system-prompt-file`, because it picks 
 
 ## Watch out with `claude-pico`
 
-- `claude-pico [-p] --agent X` sends **our** prompt file, not `X`'s prompt. `X` still sets the tools and the agent list
-  (measured with `print.md` and the probe agent). The launcher prints a one-line warning.
+- `claude-pico [-p] --agent X` sends **our** prompt file, not `X`'s prompt. `X` still sets the agent list and the
+  tools (measured: `print-agent-custom-system-prompt-file` with `print.md`, and
+  `print-agent-custom-tools-system-prompt-file`), and the model unless `--model` is given (documented). The launcher
+  prints a one-line warning.
 - For `X`'s own prompt, run plain `claude [-p] --agent X`.
 - With a built-in such as `Explore`, the prompt is the native one anyway. So `claude-pico --agent Explore` means our
-  prompt with Explore's read-only tools.
+  prompt with Explore's tools (no Agent, Edit or Write).
 
 ## Sources
 

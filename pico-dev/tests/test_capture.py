@@ -146,13 +146,19 @@ MEMORY_SECTION = ("# Memory\n\nYou have a persistent file-based memory at "
                   f"`{HOME}/.claude/projects/{SLUG}-Projects-x/memory/`. Write to it with the Write tool.")
 
 
-def memory_reminder(*lines: str) -> str:
+MEMORY_FOLDER = f"{HOME}/.claude/projects/{SLUG}-Projects-x/memory"  # the user's own memory folder
+
+
+def memory_reminder(*lines: str, folder: str = MEMORY_FOLDER) -> str:
     """The auto-memory reminder as 2.1.357 sends it: each MEMORY.md line quoted with "> "."""
     return ("Auto-memory is shown below.\n\n"
-            f"Contents of {HOME}/.claude/projects/{SLUG}-Projects-x/memory/MEMORY.md (user's auto-memory, persists "
-            "across conversations):\n\n"
+            f"Contents of {folder}/MEMORY.md (user's auto-memory, persists across conversations):\n\n"
             "Each line's leading \"> \" was added here: leave it out of edits to the file.\n\n"
             + "\n".join(f"> {ln}" for ln in lines))
+
+
+# A memory reminder whose opening Claude Code has reworded: no marker names it, so it would be an `other` part.
+REWORDED_MEMORY = "Auto memory is shown below.\n\nContents of x/MEMORY.md:\n\n> SENTINEL-M"
 
 
 # The line capture.py seeds, then one of a user's own index, which the evidence must condense away.
@@ -194,6 +200,20 @@ def agent_body(prompt: str = cap.AGENT_PROMPT, *, tools: tuple[str, ...] = ("Age
         body["system"][0]["text"] += " cc_is_subagent=true;"
     body["tools"] = [tool(n) for n in tools]
     body["messages"][0]["content"] += [{"type": "text", "text": t} for t in extra_user]
+    return body
+
+
+def fork_body(parent: dict, directive: str = "Reply with the word ok.") -> dict:
+    """A fork's first request as Claude Code sends it: a copy of the parent's conversation (`parent`'s messages: user,
+    and a system turn if it has one), the parent's Agent call with `subagent_type: fork` (the block the stub replies
+    with), then its tool_result and the fork's directive; marked as a subagent's."""
+    body = json.loads(json.dumps(parent))
+    body["system"][0]["text"] += " cc_is_subagent=true;"
+    call = cap.reply_message(cap.reply_events(str(body.get("model")), "agent:fork"))["content"][0]
+    body["messages"] += [{"role": "assistant", "content": [call]},
+                         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"],
+                                                       "content": "Forked."},
+                                                      {"type": "text", "text": directive}]}]
     return body
 
 
@@ -316,12 +336,13 @@ def leaky_runs() -> dict[str, list[cap.Request]]:
     custom["system"][2]["text"] = f"{cap.CUSTOM} for {LEAK}"
     interactive = {"tools": ("AskUserQuestion", "Bash", "Read"), "tool_tag": " (interactive)",
                    "main_extra": f"\nInteractive adds {LEAK}.\n"}  # so the print-vs-interactive diffs show text
-    def with_memory(body: dict, subagent: bool = False) -> dict:
-        reminder = memory_reminder(f"- [Probe](probe.md) — {cap.MEMORY_INDEX} {LEAK}", f"- [Private](p.md) {LEAK}")
+    def with_memory(body: dict, tag: str = "") -> dict:
+        """The auto-memory reminder after CLAUDE.md, with a private line of the user's index (its length differs by
+        `tag`, so the models.md context diff shows the part), then an unquoted note such as a truncation warning."""
+        reminder = (memory_reminder(cap.MEMORY_LINE, f"- [Private](p.md) SENTINEL-MEMORY{tag} {LEAK}")
+                    + f"\n\nNote: SENTINEL-MEMORY-NOTE{tag} {LEAK}")
         body["messages"][0]["content"].insert(1, {"type": "text",
                                                   "text": f"<system-reminder>\n{reminder}\n</system-reminder>\n"})
-        if subagent:
-            body["system"][0]["text"] += " cc_is_subagent=true;"
         return body
     return {
         "print-memory": [req(with_memory(leaky_body()))],
@@ -332,11 +353,12 @@ def leaky_runs() -> dict[str, list[cap.Request]]:
             req(agent_body(f"{cap.AGENT_PROMPT}\n\nNotes:\n- Work in {LEAK}.", subagent=True, user_text="Reply.",
                            extra_user=(f"<command-message>simplify</command-message> for {LEAK}",)))],
         "print-memory-agent-fork": [req(with_memory(leaky_body())),
-                                    req(with_memory(leaky_body(user_text="Reply with ok."), subagent=True))],
-        "print-default": [req(probe_body()), req(leaky_body())],
-        "interactive-default": [req(leaky_body(**interactive))],
-        "print-model-opus-5-6": [req(leaky_body(model="claude-opus-5-6", tag="BBBB",
-                                                main_extra=f"\nOnly this model gets {LEAK}.\n"))],
+                                    req(fork_body(with_memory(leaky_body()), f"Reply with ok in {LEAK}."))],
+        "print-default": [req(probe_body()), req(with_memory(leaky_body(), "-PD"))],
+        "interactive-default": [req(with_memory(leaky_body(**interactive), "-ID"))],
+        "print-model-opus-5-6": [req(with_memory(leaky_body(model="claude-opus-5-6", tag="BBBB",
+                                                            main_extra=f"\nOnly this model gets {LEAK}.\n"),
+                                                 "-MODEL-BBBB"))],
         "print-mode-bypass": [req(leaky_body(note=f"{BYPASS_NOTE} Work in {LEAK}.", tool_tag=f" Avoid cat in {HOME}/w.",
                                              main_extra=f"\nBypass adds {LEAK}.\n"))],
         "print-plan-mode": [req(leaky_body(note=PLAN_LEAK))],
@@ -557,6 +579,43 @@ class CondenseTests(unittest.TestCase):
         self.assertNotIn("SENTINEL", out)
         self.assertNotIn(HOME, out)
 
+    def test_auto_memory_of_2_1_357_renders_as_before(self) -> None:
+        # Byte for byte what the quoted-lines-only condensing gave: header, Contents-of line redacted, note, seeded line.
+        out = cap.render_part(cap.Part("auto-memory", memory_reminder(*SEEDED_LINES)))
+        self.assertEqual(out, "Auto-memory is shown below.\n\n"
+                              "Contents of ~/.claude/projects/-Users-<USER>-Projects-x/memory/MEMORY.md (user's "
+                              "auto-memory, persists across conversations):\n\n"
+                              "Each line's leading \"> \" was added here: leave it out of edits to the file.\n\n"
+                              f"> {cap.MEMORY_LINE}\n"
+                              f"> <MEMORY_LINE: {len(SEEDED_LINES[1])} chars>")
+
+    def test_auto_memory_hides_every_line_it_does_not_know(self) -> None:
+        near = f"- [Capture probe](capture-probe.md) — {cap.MEMORY_INDEX} SENTINEL-E"  # the marker, but not the line
+        odd = ["> SENTINEL-A", ">SENTINEL-B", "SENTINEL-C", f"> {near}", near]
+        note = "Note: SENTINEL-D (MEMORY.md was truncated)"  # an unquoted line after the index
+        text = memory_reminder(cap.MEMORY_LINE) + "\n" + "\n".join(odd) + "\n\n" + note
+        out = cap.render_part(cap.Part("auto-memory", text))
+        self.assertNotIn("SENTINEL", out)
+        lines = out.splitlines()
+        self.assertEqual(lines[:7], cap.render_part(cap.Part("auto-memory", memory_reminder(cap.MEMORY_LINE)))
+                         .splitlines())  # the header, known lines and seeded line stay
+        self.assertEqual(lines[6], f"> {cap.MEMORY_LINE}")
+        # quoted ("> ") lines keep the prefix and count without it; any other line counts whole
+        self.assertEqual(lines[7:], [f"> <MEMORY_LINE: {len('SENTINEL-A')} chars>",
+                                     f"<MEMORY_LINE: {len('>SENTINEL-B')} chars>",
+                                     f"<MEMORY_LINE: {len('SENTINEL-C')} chars>",
+                                     f"> <MEMORY_LINE: {len(near)} chars>", f"<MEMORY_LINE: {len(near)} chars>",
+                                     "", f"<MEMORY_LINE: {len(note)} chars>"])
+
+    def test_a_reworded_memory_reminder_is_flagged_as_unrecognised(self) -> None:
+        r = cap.Request(request(reminders=(REWORDED_MEMORY,)), {})
+        self.assertEqual([p.key for p in r.reminder_parts], ["other"])  # so _condense would not reach it
+        self.assertEqual(cap.unrecognised_memory({"print-memory": [r], "print-default": [cap.Request(request(), {})]}),
+                         ["print-memory: an unrecognised context part mentions auto-memory"])
+        known = {"print-memory": [cap.Request(memory_body(), {})],
+                 "print-default": [cap.Request(request(reminders=(claude_md_reminder("Keep MEMORY.md short."),)), {})]}
+        self.assertEqual(cap.unrecognised_memory(known), [])  # a named part may mention it
+
     def test_mcp_instructions_keep_server_names_only(self) -> None:
         text = ("# MCP Server Instructions\n\nThe following MCP servers have provided instructions:\n\n"
                 "## docs\nUse the docs server. SENTINEL-MCP\n\n## context7\nCall it first.\n")
@@ -587,6 +646,8 @@ class ScenarioTests(unittest.TestCase):
             "sub: on a bash reply": {"steps": (("say", "hi"),), "replies": ("sub:bash:ls",)},
             "unknown agent reply option": {"steps": (("say", "hi"),), "replies": ("agent:x:later",)},
             "unknown memory state": {"memory": "maybe"},
+            "negative subagent count": {"steps": (("say", "hi"),), "subagents": -1},
+            "subagents without steps": {"subagents": 1},
         }
         for label, kw in bad.items():
             with self.subTest(label), self.assertRaises(ValueError):
@@ -603,6 +664,13 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(sc.steps, steps)
         for memory in ("", "on", "off"):
             cap.Scenario("x", "interactive", (), "", memory=memory)
+        self.assertEqual(cap.Scenario("x", "print", (), "", steps=(("say", "hi"),), subagents=2).subagents, 2)
+
+    def test_each_scenario_expects_its_subagent_count(self) -> None:
+        expected = {"print-agent-custom-as-subagent": 1, "print-nested-agents": 3, "print-nested-agents-depth-1": 1}
+        expected |= {n: 1 for n in all_scenarios() if n.startswith("print-memory-agent-")}
+        self.assertEqual(len(expected), 3 + 2 * len(cap.SUBAGENTS))
+        self.assertEqual({n: s.subagents for n, s in all_scenarios().items() if s.subagents}, expected)
 
     def test_every_built_in_scenario_is_valid(self) -> None:
         self.assertEqual(len(all_scenarios()), len(cap.scenarios(Path("FILE"))))
@@ -624,7 +692,9 @@ class ScenarioTests(unittest.TestCase):
     def test_agent_scenarios(self) -> None:
         scs = all_scenarios()
         customs = [n for n in scs if n.startswith("print-agent-custom") and n != "print-agent-custom-as-subagent"]
-        self.assertEqual(len(customs), 8)
+        self.assertEqual({n.removeprefix("print-agent-custom") for n in customs},
+                         {"", "-tools", "-empty-prompt", "-append", "-system-prompt-file", "-tools-system-prompt-file",
+                          "-spawn-allowlist", "-skills", "-model"})
         for name in [*customs, "interactive-agent-custom"]:
             with self.subTest(name):
                 args = list(scs[name].args)
@@ -726,20 +796,66 @@ class StubTests(unittest.TestCase):
         msg = cap.reply_message(cap.reply_events("claude-x", "bash:ls"))
         self.assertEqual((msg["stop_reason"], msg["content"][0]["input"]["command"]), ("tool_use", "ls"))
 
-    def test_sub_replies_go_only_to_a_subagents_first_request(self) -> None:
+    def stub(self, replies: list[str]) -> cap._Stub:
         stub = cap._Stub()
         self.addCleanup(stub.server_close)
+        stub.replies = replies
+        return stub
+
+    def test_sub_replies_go_only_to_a_subagents_first_request(self) -> None:
         fresh, later = agent_body(subagent=True), agent_body(subagent=True)
         later["messages"] += [{"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
                               {"role": "user", "content": "go on"}]
-        stub.replies = ["sub:agent:Explore", "agent:general-purpose:foreground", "sub:agent:fork"]
+        fork = fork_body(agent_body())  # starts with its parent's conversation, which ends in the parent's fork call
+        stub = self.stub(["sub:agent:Explore", "agent:general-purpose:foreground", "sub:agent:fork"])
         self.assertEqual(stub.next_reply(request()), "agent:general-purpose:foreground")  # skips the sub: one
         self.assertEqual(stub.next_reply(later), "text")  # a subagent's later request
         self.assertEqual(stub.next_reply(fresh), "agent:Explore")
         self.assertEqual(stub.next_reply(request()), "text")  # only sub: replies are left
         self.assertEqual(stub.next_reply(side_call_body()), "text")
-        self.assertEqual(stub.next_reply(fresh), "agent:fork")
+        self.assertEqual(stub.next_reply(fork), "agent:fork")  # a fork's first request is a first request
         self.assertEqual(stub.next_reply(fresh), "text")
+
+    def test_first_subagent_body_counts_a_forks_turns_from_the_fork_call(self) -> None:
+        fork = fork_body(agent_body())
+        self.assertEqual([m["role"] for m in fork["messages"]], ["user", "system", "assistant", "user"])
+        fork_later = json.loads(json.dumps(fork))
+        fork_later["messages"] += [{"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+                                   {"role": "user", "content": "go on"}]
+        other = agent_body(subagent=True)  # a non-fork subagent with an assistant turn: the Agent call isn't a fork
+        explore = cap.reply_message(cap.reply_events("m", "agent:Explore"))["content"][0]
+        other["messages"] += [{"role": "assistant", "content": [explore]},
+                              {"role": "user", "content": [{"type": "tool_result", "tool_use_id": explore["id"],
+                                                            "content": "done"}]}]
+        unmarked = fork_body(agent_body())
+        unmarked["system"][0]["text"] = unmarked["system"][0]["text"].replace(" cc_is_subagent=true;", "")
+        cases = {"fork, first request": (fork, True), "fork, later request": (fork_later, False),
+                 "subagent with an assistant turn": (other, False), "fresh subagent": (agent_body(subagent=True), True),
+                 "unmarked": (unmarked, False), "main agent": (agent_body(), False)}
+        for label, (body, first) in cases.items():
+            with self.subTest(label):
+                self.assertIs(cap.first_subagent_body(body), first)
+        reqs = [cap.Request(b, {}) for b in (agent_body(), fork, fork_later, unmarked)]
+        self.assertEqual(cap.fresh_subagent_requests(reqs), [reqs[1]])
+
+    def test_a_fresh_subagent_with_no_sub_reply_left_gets_text(self) -> None:
+        stub = self.stub(["agent:Explore", "bash:ls"])
+        self.assertEqual(stub.next_reply(agent_body(subagent=True)), "text")
+        self.assertEqual(stub.replies, ["agent:Explore", "bash:ls"])  # the main agent's replies stay
+
+    def test_separate_fresh_subagents_take_sub_replies_in_order(self) -> None:
+        stub = self.stub(["sub:agent:Explore", "sub:agent:general-purpose"])
+        one, two = agent_body(subagent=True, user_text="task one"), agent_body(subagent=True, user_text="task two")
+        self.assertEqual([stub.next_reply(one), stub.next_reply(two)], ["agent:Explore", "agent:general-purpose"])
+        self.assertEqual(stub.replies, [])
+
+    def test_a_retried_first_request_takes_the_next_sub_reply(self) -> None:
+        # Pinned behaviour: the stub can't tell a retry from another subagent's first request, so a retried first
+        # request consumes the next sub: reply (the stub answers 200, so Claude Code has no reason to retry).
+        stub = self.stub(["sub:agent:Explore", "sub:agent:general-purpose"])
+        fresh = agent_body(subagent=True)
+        self.assertEqual([stub.next_reply(fresh), stub.next_reply(json.loads(json.dumps(fresh)))],
+                         ["agent:Explore", "agent:general-purpose"])
 
     def test_subagent_body_reads_the_billing_header(self) -> None:
         self.assertTrue(cap.subagent_body(agent_body(subagent=True)))
@@ -820,9 +936,9 @@ class RunTests(unittest.TestCase):
         for k, v in sc.env:
             self.assertEqual(env[k], v)
 
-    def post_main(self, env: dict[str, str]) -> None:
-        """What `claude` would do: send one main request to the stub named in its environment."""
-        http_post(env["ANTHROPIC_BASE_URL"], "/v1/messages?beta=true", json.dumps(request()).encode(),
+    def post_main(self, env: dict[str, str], body: dict | None = None) -> None:
+        """What `claude` would do: send one main request (or `body`) to the stub named in its environment."""
+        http_post(env["ANTHROPIC_BASE_URL"], "/v1/messages?beta=true", json.dumps(body or request()).encode(),
                   {"anthropic-beta": "b1"})
 
     def status(self, sink: Path) -> dict:
@@ -884,6 +1000,87 @@ class RunTests(unittest.TestCase):
                 self.assertIn(cap.MEMORY_TOPIC, seen["topic"])
                 self.assertFalse(seen["folder"].exists())
                 self.assertTrue(any(p.name.startswith(seen["folder"].name) for p in (self.tmp / "trash").iterdir()))
+
+    def memory_run(self, name: str, error: BaseException | None = None,
+                   trash_error: OSError | None = None) -> tuple[Path, Path, str]:
+        """run_one of a -p memory scenario whose `claude` sends the seeded index from the folder it was given, then
+        raises `error`; `trash_error` makes moving that folder to the Trash fail. Returns (folder, sink, line)."""
+        seen: dict[str, Path] = {}
+        real_to_trash = cap.to_trash
+
+        def fake_run(cmd: list[str], *args: object, **kw: object) -> subprocess.CompletedProcess:
+            folder = seen["folder"] = Path(json.loads(cmd[cmd.index("--settings") + 1])["autoMemoryDirectory"])
+            self.addCleanup(shutil.rmtree, folder, True)  # in case it was not moved
+            seeded = request(reminders=(memory_reminder(cap.MEMORY_LINE, folder=str(folder)),))
+            self.post_main(kw["env"], seeded)  # type: ignore[arg-type]
+            if error is not None:
+                raise error
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        def fake_to_trash(path: Path) -> None:
+            if trash_error is not None and path.name.startswith("pico-memory-"):
+                raise trash_error
+            real_to_trash(path)
+
+        stub, sink = start_stub(self), self.tmp / "captures" / name
+        with mock.patch.object(cap.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(cap, "to_trash", side_effect=fake_to_trash), captured(io.StringIO(), io.StringIO()):
+            line = cap.run_one(stub, all_scenarios()[name], "claude-opus-5-5", sink, 5)
+        return seen["folder"], sink, line
+
+    def assert_trashed(self, folder: Path) -> None:
+        self.assertTrue(folder.name.startswith("pico-memory-"), folder)
+        self.assertFalse(folder.exists())
+        self.assertTrue(any(p.name.startswith(folder.name) for p in (self.tmp / "trash").iterdir()))
+
+    def test_memory_run_with_the_seeded_index_is_ok(self) -> None:
+        folder, sink, line = self.memory_run("print-memory")
+        self.assert_trashed(folder)
+        self.assertEqual((self.status(sink)["ok"], self.status(sink)["problems"]), (True, []))
+        self.assertEqual(line, "print-memory: 1 request(s)")
+
+    def test_memory_folder_is_trashed_after_a_timeout(self) -> None:
+        folder, sink, _ = self.memory_run("print-memory", subprocess.TimeoutExpired(["claude"], 5))
+        self.assert_trashed(folder)
+        status = self.status(sink)
+        self.assertFalse(status["ok"])
+        self.assertIn("timed out after 5 s", status["problems"])
+
+    def test_memory_folder_is_trashed_when_the_run_raises(self) -> None:
+        with self.assertRaisesRegex(OSError, "claude not found"):
+            self.memory_run("print-memory-off", OSError("claude not found"))
+        folder = next(p for p in (self.tmp / "trash").iterdir() if p.name.startswith("pico-memory-"))
+        self.assertTrue((folder / "MEMORY.md").is_file())  # the seeded folder, moved whole
+
+    def test_a_memory_folder_left_behind_is_a_warning_not_a_lost_capture(self) -> None:
+        folder, sink, _ = self.memory_run("print-memory", trash_error=OSError("Trash is full"))
+        self.assertTrue(folder.exists())
+        status = self.status(sink)
+        self.assertEqual((status["ok"], status["requests"]), (True, 1))
+        self.assertEqual(status["warnings"], ["memory folder not moved to the Trash: Trash is full"])
+
+    def run_steps(self, sc: cap.Scenario, bodies: list[dict]) -> tuple[str, dict]:
+        """run_one of a step scenario whose `claude` sends `bodies` and passes every step."""
+        stub, sink = start_stub(self), self.tmp / "captures" / sc.name
+
+        def fake_drive(cmd: list[str], env: dict[str, str], steps: tuple, *a: object, **kw: object):  # noqa: ANN202
+            for body in bodies:
+                self.post_main(env, body)
+            return "log", [{"kind": k, "value": v, "ok": True, "detail": ""} for k, v in steps]
+
+        with mock.patch.object(cap, "drive_steps", side_effect=fake_drive):
+            line = cap.run_one(stub, sc, "claude-opus-5-5", sink, 5)
+        return line, self.status(sink)
+
+    def test_a_step_run_that_starts_no_subagent_fails(self) -> None:
+        sc = all_scenarios()["print-agent-custom-as-subagent"]
+        line, status = self.run_steps(sc, [request()])
+        self.assertFalse(status["ok"])
+        self.assertEqual(status["problems"], ["expected 1 subagent(s), captured 0; no request is marked "
+                                              "cc_is_subagent=true: has Claude Code changed the marker?"])
+        self.assertIn("expected 1 subagent(s), captured 0", line)
+        _, status = self.run_steps(sc, [request(), agent_body(subagent=True)])
+        self.assertEqual((status["ok"], status["problems"]), (True, []))
 
     def test_session_id_of_skips_files_without_an_id(self) -> None:
         bodies = [probe_body(), "not json", {"metadata": {"user_id": "not json"}},
@@ -1155,6 +1352,77 @@ class RunTests(unittest.TestCase):
                          [("--system-prompt-file", str((elsewhere / "prompts" / "p.md").resolve()))])
 
 
+class OutcomeTests(unittest.TestCase):
+    """outcome_problems: what a run that went through every step still got wrong."""
+    FOLDER = Path("/capture-run/pico-memory-probe")  # the seeded folder run_one passes in
+
+    @staticmethod
+    def reqs(*bodies: dict) -> list[cap.Request]:
+        return [cap.Request(b, {}) for b in bodies]
+
+    def problems(self, name: str, *bodies: dict) -> list[str]:
+        return cap.outcome_problems(all_scenarios()[name], self.reqs(*bodies), self.FOLDER)
+
+    def seeded(self, *lines: str, folder: Path = FOLDER, subagent: bool = False) -> dict:
+        body = request(reminders=(memory_reminder(*lines, folder=str(folder)),))
+        if subagent:
+            body["system"][0]["text"] += " cc_is_subagent=true;"
+        return body
+
+    def test_wrong_subagent_counts(self) -> None:
+        later = agent_body(subagent=True)
+        later["messages"].append({"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+        fresh = agent_body(subagent=True)
+        cases = {("print-nested-agents", 2): [request(), fresh, later, fresh],
+                 ("print-agent-custom-as-subagent", 0): [request(), later],  # marked, but no first request
+                 ("print-switch-between-turns", 1): [request(), fresh],
+                 ("print-nested-agents-depth-1", 2): [request(), fresh, fresh]}
+        for (name, n), bodies in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.problems(name, *bodies),
+                                 [f"expected {all_scenarios()[name].subagents} subagent(s), captured {n}"])
+
+    def test_no_marked_request_points_at_the_marker(self) -> None:
+        (problem,) = self.problems("print-nested-agents", request(), request("again"))
+        self.assertTrue(problem.startswith("expected 3 subagent(s), captured 0; "), problem)
+        self.assertIn("cc_is_subagent=true", problem)
+
+    def test_right_counts_and_runs_without_steps_pass(self) -> None:
+        fresh = agent_body(subagent=True)
+        self.assertEqual(self.problems("print-nested-agents", request(), fresh, fresh, fresh), [])
+        self.assertEqual(self.problems("print-agent-custom-as-subagent", request(), fork_body(request())), [])
+        self.assertEqual(self.problems("print-switch-between-turns", request()), [])
+        self.assertEqual(self.problems("print-default", request(), fresh), [])  # no steps: not counted
+
+    def test_memory_on_needs_the_seeded_index_in_the_first_main_request(self) -> None:
+        self.assertEqual(self.problems("print-memory", probe_body(), self.seeded(cap.MEMORY_LINE)), [])
+        self.assertEqual(self.problems("print-memory-agent-explore", self.seeded(cap.MEMORY_LINE),
+                                       agent_body(subagent=True)), [])
+        for label, bodies in (("no reminder", [request()]),
+                              ("only a subagent has it", [request(), self.seeded(cap.MEMORY_LINE, subagent=True)])):
+            with self.subTest(label):
+                (problem,) = [p for p in self.problems("print-memory-agent-explore", *bodies) if "subagent" not in p]
+                self.assertIn("seeded MEMORY.md index is not in the first main request", problem)
+
+    def test_memory_on_with_another_folders_index(self) -> None:
+        other = self.seeded(cap.MEMORY_LINE, "- [Private](p.md) — SENTINEL-OTHER", folder=Path(MEMORY_FOLDER))
+        self.assertEqual(self.problems("print-memory", other),
+                         ["the first main request has a MEMORY.md index from another folder than the seeded one"])
+        both = request(reminders=(memory_reminder(cap.MEMORY_LINE, folder=str(self.FOLDER)),
+                                  memory_reminder("- [Private](p.md)", folder=MEMORY_FOLDER)))
+        self.assertIn("the first main request has a MEMORY.md index from another folder than the seeded one",
+                      self.problems("print-memory", both))
+
+    def test_memory_off_must_send_no_index(self) -> None:
+        self.assertEqual(self.problems("print-memory-off", request()), [])
+        for label, body in (("the seeded index", self.seeded(cap.MEMORY_LINE)),
+                            ("another auto-memory reminder", self.seeded("- [Private](p.md)",
+                                                                         folder=Path(MEMORY_FOLDER)))):
+            with self.subTest(label):
+                self.assertEqual(self.problems("print-memory-off", body),
+                                 ["auto-memory is off, yet the first main request has a MEMORY.md index"])
+
+
 # --------------------------------------------------------------------------- stream-json steps
 
 # A stand-in for `claude -p --input-format stream-json`: reads stdin lines, prints stream-json events.
@@ -1333,14 +1601,14 @@ class MemoryRenderTests(unittest.TestCase):
     def runs(self) -> dict[str, list[cap.Request]]:
         def req(**kw: Any) -> cap.Request:
             return cap.Request(memory_body(**kw), {})
-        own = "\nYou are a file search specialist.\n\n"
+        own = f"\nYou are a file search specialist.\n\n{cap.SUBAGENT_HEADING}\nReport back.\n\n"
         return {"print-default": [req(section=False, index=False)],
                 "print-memory": [cap.Request(probe_body(), {}), req()],
                 "print-memory-system-prompt-file": [req(section=False, prompt=cap.FILE_PROMPT + "\n")],
                 "print-memory-off": [req(section=False, index=False)],
                 "print-memory-agent-explore": [req(), req(subagent=True, section=False, index=False, prompt=own,
                                                           tools=("Bash", "Read"), user_text="Reply with the word ok.")],
-                "print-memory-agent-fork": [req(), req(subagent=True, user_text="Reply with the word ok.")],
+                "print-memory-agent-fork": [req(), cap.Request(fork_body(memory_body()), {})],
                 "print-memory-agent-general-purpose": [req()]}  # its subagent never sent a request
 
     def rows(self, text: str) -> dict[tuple[str, str], list[str]]:
@@ -1358,24 +1626,47 @@ class MemoryRenderTests(unittest.TestCase):
         self.assertEqual(main[1], "on")
         self.assertTrue(main[3].startswith("default ("), main)
         self.assertEqual(main[4], f"yes ({len(MEMORY_SECTION):,})")
-        self.assertEqual(main[5:7], ["reminder `auto-memory`", "no"])
-        self.assertEqual(main[7], "Read, Write, Edit (of 3 tools)")
+        self.assertEqual(main[5:8], ["no", "reminder `auto-memory`", "no"])
+        self.assertEqual(main[8], "Read, Write, Edit (of 3 tools)")
         custom = rows[("print-memory-system-prompt-file", "main")]
         custom_prompt = memory_body(section=False, prompt=cap.FILE_PROMPT + "\n")["system"][2]["text"]
-        self.assertEqual((custom[3], custom[4], custom[5]),
+        self.assertEqual((custom[3], custom[4], custom[6]),
                          (f"custom ({len(custom_prompt)})", "no", "reminder `auto-memory`"))
         off = rows[("print-memory-off", "main")]
-        self.assertEqual((off[1], off[4], off[5]), ("off", "no", "no"))
+        self.assertEqual((off[1], off[4], off[6]), ("off", "no", "no"))
         explore = rows[("print-memory-agent-explore", "subagent `Explore`")]
         own = self.runs()["print-memory-agent-explore"][1].main_prompt
-        self.assertEqual((explore[3], explore[4], explore[5], explore[7]),
+        self.assertEqual((explore[3], explore[4], explore[6], explore[8]),
                          (f"its own ({len(own):,})", "no", "no", "Read (of 2 tools)"))
         fork = rows[("print-memory-agent-fork", "subagent `fork`")]
         self.assertTrue(fork[3].startswith("same as main ("), fork)
-        self.assertEqual(fork[5], "reminder `auto-memory`")
+        self.assertEqual(fork[6], "reminder `auto-memory`")  # the parent's reminder, in the history it inherits
+        # the `# Working as a subagent` column: only the prompt with that heading line
+        self.assertEqual((main[5], explore[5], fork[5]), ("no", "yes", "no"))
         self.assertIn(("print-memory-agent-general-purpose", "subagent `general-purpose`: not captured"), rows)
         # scenarios with no capture at all get a row too
         self.assertIn(("interactive-memory", "main: not captured"), rows)
+
+    def test_two_agent_replies_pair_with_fresh_subagents_in_order(self) -> None:
+        sc = cap.Scenario("print-memory-two-agents", "print", (), "", steps=(("say", "hi"),),
+                          replies=("agent:Explore", "agent:general-purpose:foreground"), memory="on", subagents=2)
+        first = memory_body(subagent=True, section=False, prompt=f"\nFirst.\n\n{cap.SUBAGENT_HEADING}\n\n")
+        second = memory_body(subagent=True, section=False,
+                             prompt=f"\nThe second one.\n\nSee {cap.SUBAGENT_HEADING} below.\n\n")  # not a heading line
+        later = memory_body(subagent=True)
+        later["messages"].append({"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+        for label, bodies in (("both", [memory_body(), later, first, second]), ("one", [memory_body(), first])):
+            with self.subTest(label):
+                text = cap.render_memory("9.9.9", {sc.name: [cap.Request(b, {}) for b in bodies]}, {sc.name: sc})
+                rows = self.rows(text)
+                one = rows[(sc.name, "subagent `Explore`")]
+                self.assertEqual((one[3], one[5]), (f"its own ({len(first['system'][2]['text'])})", "yes"))
+                if label == "both":
+                    two = rows[(sc.name, "subagent `general-purpose`")]  # the label drops `:foreground`
+                    self.assertEqual((two[3], two[5]), (f"its own ({len(second['system'][2]['text'])})", "no"))
+                else:
+                    self.assertIn((sc.name, "subagent `general-purpose`: not captured"), rows)
+                self.assertEqual(len(rows), 3)
 
     def test_sections_quote_the_memory_section_and_reminder(self) -> None:
         text = cap.render_memory("9.9.9", self.runs(), all_scenarios())
@@ -1443,8 +1734,32 @@ class AgentRenderTests(unittest.TestCase):
                 out.setdefault(cells[0].strip("`"), []).append(cells)  # type: ignore[arg-type]
         return out
 
-    def render(self, **kw: Any) -> str:
-        return cap.render_agents("9.9.9", self.runs(), all_scenarios(), **kw)
+    def render(self, *, without: tuple[str, ...] = (), **kw: Any) -> str:
+        runs = {k: v for k, v in self.runs().items() if k not in without}
+        return cap.render_agents("9.9.9", runs, all_scenarios(), **kw)
+
+    def test_without_a_default_capture_no_prompt_is_called_native(self) -> None:
+        rows = self.rows(self.render(without=("print-default",)), "## The session as an agent")
+        self.assertEqual(rows["print-agent-explore"][0][1], f"other ({len(self.NATIVE)})")
+
+    def test_missing_captures_are_named_not_skipped(self) -> None:
+        skills = section(self.render(without=("print-agent-custom-skills",)), "## Preloaded skills")
+        self.assertIn("As the main session: not captured (`print-agent-custom` and `print-agent-custom-skills`).",
+                      skills)
+        self.assertIn("Spawned as a subagent (`print-agent-custom-as-subagent`)", skills)
+        skills = section(self.render(without=("print-agent-custom-as-subagent",)), "## Preloaded skills")
+        self.assertIn("Spawned as a subagent: not captured (`print-agent-custom-as-subagent`).", skills)
+        self.assertIn("`metadata` aside: nothing is preloaded", skills)
+        nested = self.rows(self.render(without=("print-nested-agents",)), "## Nested subagents")
+        self.assertEqual(nested["print-nested-agents"], [["`print-nested-agents`", "", "not captured", "", "", ""]])
+        self.assertEqual(len(nested["print-nested-agents-depth-1"]), 2)
+
+    def test_tool_order_alone_is_a_difference(self) -> None:
+        a, b = cap.Request(agent_body(), {}), cap.Request(agent_body(tools=("Skill", "Read", "Bash", "Agent")), {})
+        self.assertEqual(cap._tool_delta(b, a), "4, same names, other order")
+        self.assertIn("tools: 4, same names, other order", cap.request_differences(b, a))
+        self.assertEqual(cap._tool_delta(a, cap.Request(agent_body(), {})), "4, same")
+        self.assertNotIn("tools", " ".join(cap.request_differences(a, cap.Request(agent_body(), {}))))
 
     def test_session_table(self) -> None:
         rows = {k: v[0] for k, v in self.rows(self.render(), "## The session as an agent").items()}
@@ -1469,8 +1784,8 @@ class AgentRenderTests(unittest.TestCase):
     def test_preloaded_skills(self) -> None:
         text = section(self.render(), "## Preloaded skills")
         self.assertIn("`metadata` aside: nothing is preloaded", text)
-        self.assertIn("| 23 | Reply with the word ok. |", text)
-        self.assertIn("| 43 | <command-message>simplify</command-message> |", text)
+        for block in ("Reply with the word ok.", "<command-message>simplify</command-message>", "Skill body."):
+            self.assertIn(f"| {len(block)} | {block} |", text)
         self.assertIn(f"followed by {len('Notes:' + chr(10) + '- Use absolute paths.')} chars that Claude Code appends",
                       text)
         self.assertIn("Notes:\n- Use absolute paths.", text)
@@ -1530,14 +1845,26 @@ class RedactionSweepTests(unittest.TestCase):
         self.assertIn("## Plan mode", files["modes.md"])
         self.assertIn("Your memory is at ~/.claude/projects/-Users-<USER>-Projects-x/memory/", files["memory.md"])
         reminder = section(files["memory.md"], "## The `auto-memory` reminder")
-        self.assertIn(f"{cap.MEMORY_INDEX} ~/Projects/x <EMAIL> <UUID>", reminder)
+        self.assertIn(f"> {cap.MEMORY_LINE}", reminder)
         self.assertIn("<MEMORY_LINE:", reminder)
+        self.assertNotIn("SENTINEL-MEMORY", "".join(files.values()))
+        for mode in ("print", "interactive"):  # the reminder renderers that print it whole, condensed
+            context = section(files[f"context-{mode}.md"], "### `auto-memory`")
+            self.assertIn(f"> {cap.MEMORY_LINE}", context)
+            self.assertIn("<MEMORY_LINE:", context)
+        self.assertIn("`auto-memory` on `claude-opus-5-6`:", files["models.md"])
         self.assertIn("| subagent `fork` | same as main", files["memory.md"])
         self.assertIn("- Work in ~/Projects/x <EMAIL> <UUID>.", files["agents.md"])
         self.assertIn("<command-message>simplify</command-message> for ~/Projects/x <EMAIL> <UUID>", files["agents.md"])
         redacted = "Interactive adds ~/Projects/x <EMAIL> <UUID>."
         self.assertIn(redacted, section(files["modes.md"], "## Main prompt diff"))
         self.assertIn(redacted, section(files["system-prompt-interactive.md"], "### `print-default`"))
+
+
+# The files `summarize` writes for one version.
+EVIDENCE_FILES = {"matrix.md", "modes.md", "models.md", "permission-modes.md", "memory.md", "agents.md",
+                  *(f"{kind}-{mode}.md" for kind in ("system-prompt", "context", "tools")
+                    for mode in ("print", "interactive"))}
 
 
 class SummarizeTests(unittest.TestCase):
@@ -1572,12 +1899,7 @@ class SummarizeTests(unittest.TestCase):
 
     def test_writes_all_files_without_leaks(self) -> None:
         files = self.summarize()
-        self.assertEqual(set(files), {"matrix.md", "modes.md", "models.md", "permission-modes.md", "memory.md",
-                                      "agents.md",
-                                      "system-prompt-print.md",
-                                      "system-prompt-interactive.md",
-                                      "context-print.md", "context-interactive.md", "tools-print.md",
-                                      "tools-interactive.md"})
+        self.assertEqual(set(files), EVIDENCE_FILES)
         for name, text in files.items():
             self.assertEqual(cap.find_leaks(text), [], name)
         self.assertIn("| `interactive-default` |", files["matrix.md"])
@@ -1635,8 +1957,17 @@ class SummarizeTests(unittest.TestCase):
                                   str(dest)], cwd=self.tmp, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(res.returncode, 0, res.stderr)
             outputs.append({p.name: p.read_bytes() for p in sorted((dest / "9.9.9").iterdir())})
-        self.assertEqual(len(outputs[0]), 12)
+        self.assertEqual(set(outputs[0]), EVIDENCE_FILES)  # every file, not an empty run compared with another
         self.assertEqual(outputs[0], outputs[1])
+
+    def test_a_reworded_memory_reminder_blocks_every_write(self) -> None:
+        self.write("print-memory", [request(reminders=(REWORDED_MEMORY,))])
+        rc, _, err = self.run_summarize()
+        self.assertEqual(rc, 1)
+        self.assertIn("print-memory: an unrecognised context part mentions auto-memory", err)
+        self.assertNotIn("SENTINEL", err)
+        evidence = self.tmp / "evidence"
+        self.assertEqual([p for p in evidence.rglob("*") if p.is_file()] if evidence.exists() else [], [])
 
 
 class CheckLeaksTests(unittest.TestCase):
