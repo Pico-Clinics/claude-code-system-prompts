@@ -3,8 +3,11 @@
 
 A stub server on 127.0.0.1 stands in for the Anthropic API (via ANTHROPIC_BASE_URL). It saves
 every request body `claude` POSTs and answers HTTP 400, so most runs end after the first request
-and its retries. In the `print-switch-*` scenarios it replies instead (the text "ok", or a scripted
-Bash call that `claude` runs locally), so the session reaches later turns. No request body reaches
+and its retries. In the stream-json step scenarios (`print-switch-*`, `print-memory-agent-*`) it
+replies instead (the text "ok", a scripted Bash call that `claude` runs locally, or an Agent call
+that starts a subagent), so the session reaches later turns. The `*-memory*` scenarios point
+auto-memory at a seeded folder of their own (see seed_memory) and turn it on, or off in
+`*-memory-off`. No request body reaches
 Anthropic; Claude Code's own telemetry and feature-flag traffic is not redirected. Credentials are
 never written: only a short allow-list of headers is kept.
 
@@ -37,6 +40,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -54,6 +58,9 @@ CUSTOM = "PICO-CUSTOM-SYSTEM-PROMPT"
 APPEND = "PICO-APPENDED-TEXT"
 FILE_PROMPT = "PICO-SYSTEM-PROMPT-FROM-FILE"
 DUMMY_KEY = "sk-ant-dummy-local-capture-only"
+MEMORY_INDEX = "PICO-MEMORY-INDEX-MARKER"  # the one line of the seeded MEMORY.md (memory scenarios)
+MEMORY_TOPIC = "PICO-MEMORY-TOPIC-MARKER"  # the topic file that line links to, which Claude reads only on demand
+SUBAGENTS = ("general-purpose", "Explore", "fork")  # the subagent types the print-memory-agent-* scenarios start
 TRIM = ["--tools", "Bash,Read,Edit", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
 KEPT_HEADERS = ("anthropic-beta", "anthropic-version", "user-agent", "x-app")
 # Compared against the baseline model (`run --model`, default claude-opus-5-5) in models.md, and the columns of
@@ -87,7 +94,9 @@ class Scenario:
     stdin: str = ""  # print mode only: sent on stdin instead of the positional prompt
     model: str = ""  # overrides `run --model` for this scenario
     steps: tuple[tuple[str, str], ...] = ()  # print mode only: a stream-json session driven step by step (see SWITCH_*)
-    replies: tuple[str, ...] = ()  # with steps: the stub's replies to the main requests, in order ("bash:<cmd>"); then text
+    replies: tuple[str, ...] = ()  # with steps: the stub's replies to the main requests, in order ("bash:<cmd>",
+    # "agent:<subagent_type>"); then text
+    memory: str = ""  # "on" / "off": auto-memory for this run, in a seeded folder of its own (see seed_memory)
 
     def __post_init__(self) -> None:
         def bad(why: str) -> ValueError:
@@ -98,13 +107,15 @@ class Scenario:
             raise bad("stdin and steps need print mode")
         if self.replies and not self.steps:
             raise bad("replies need steps")
+        if self.memory not in ("", "on", "off"):
+            raise bad(f"memory {self.memory!r}")
         for kind, value in self.steps:
             if kind not in STEP_KINDS:
                 raise bad(f"step kind {kind!r}")
             if kind == "mode" and value not in MODES:
                 raise bad(f"mode step {value!r} is not a --permission-mode choice")
         for reply in self.replies:
-            if reply != "text" and not reply.startswith("bash:"):
+            if reply != "text" and not reply.startswith("bash:") and not re.fullmatch(r"agent:[\w-]+", reply):
                 raise bad(f"reply {reply!r}")
 
 
@@ -151,6 +162,16 @@ def scenarios(prompt_file: Path) -> list[Scenario]:
         Scenario(mode_run_name("plan"), "print", ("--permission-mode", "plan"), "Plan permission mode"),
         Scenario("interactive-plan-mode", "interactive", ("--permission-mode", "plan"), "Plan permission mode"),
     ]
+    file_args = ("--system-prompt-file", str(prompt_file))
+    prompts = (("", (), "Default prompt"), ("-system-prompt-file", file_args, "Prompt replaced from a file"))
+    out += [Scenario(f"{mode}-memory{suffix}", mode, args, f"{what}, auto-memory on (seeded `MEMORY.md`)", memory="on")
+            for mode in ("print", "interactive") for suffix, args, what in prompts]
+    out += [Scenario(f"{mode}-memory-off", mode, (), "Default prompt, auto-memory off (seeded `MEMORY.md`)",
+                     memory="off") for mode in ("print", "interactive")]
+    out += [Scenario(f"print-memory-agent-{agent.lower()}{suffix}", "print", args,
+                     f"{what}, auto-memory on; the stub's first reply starts a subagent (`{agent}`, stream-json)",
+                     steps=(("say", "hi"),), replies=(f"agent:{agent}",), memory="on")
+            for agent in SUBAGENTS for suffix, args, what in prompts]
     out += [Scenario(model_run_name(mode, m), mode, (), f"Default prompt on `{m}`", model=m)
             for mode in ("print", "interactive") for m in MODELS]
     out += [Scenario(mode_run_name(m), "print", ("--permission-mode", m), f"Starts in `{m}`")
@@ -259,14 +280,17 @@ def is_main(body: dict) -> bool:
 
 
 def reply_events(model: str, reply: str) -> list[tuple[str, dict]]:
-    """Server-sent events of a minimal reply: the text "ok", or ("bash:<command>") one Bash tool call."""
+    """Server-sent events of a minimal reply: the text "ok", one Bash tool call ("bash:<command>"), or one Agent call
+    that starts a subagent of that type with a one-line task ("agent:<subagent_type>")."""
     usage = {"input_tokens": 10, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
     message = {"id": f"msg_stub{time.monotonic_ns()}", "type": "message", "role": "assistant", "model": model,
                "content": [], "stop_reason": None, "stop_sequence": None, "usage": usage}
-    if reply.startswith("bash:"):
-        block = {"type": "tool_use", "id": f"toolu_stub{time.monotonic_ns()}", "name": "Bash", "input": {}}
-        args = json.dumps({"command": reply[5:], "description": "Wait"})
-        delta, stop = {"type": "input_json_delta", "partial_json": args}, "tool_use"
+    if reply.startswith(("bash:", "agent:")):
+        kind, _, value = reply.partition(":")
+        name, args = ("Bash", {"command": value, "description": "Wait"}) if kind == "bash" else (
+            "Agent", {"description": "Capture probe", "prompt": "Reply with the word ok.", "subagent_type": value})
+        block = {"type": "tool_use", "id": f"toolu_stub{time.monotonic_ns()}", "name": name, "input": {}}
+        delta, stop = {"type": "input_json_delta", "partial_json": json.dumps(args)}, "tool_use"
     else:
         block, delta, stop = {"type": "text", "text": ""}, {"type": "text_delta", "text": "ok"}, "end_turn"
     return [("message_start", {"type": "message_start", "message": message}),
@@ -324,6 +348,26 @@ def trash_session(session_id: str) -> list[str]:
     return moved
 
 
+def seed_memory(folder: Path) -> None:
+    """A memory folder as Claude Code's `# Memory` section lays it out: a one-line MEMORY.md index that links to one
+    topic file. Each carries a marker, so the evidence shows where each one reaches the request."""
+    (folder / "MEMORY.md").write_text(f"- [Capture probe](capture-probe.md) — {MEMORY_INDEX}\n")
+    (folder / "capture-probe.md").write_text("---\nname: capture-probe\ndescription: A marker for capture.py\n"
+                                             f"metadata:\n  type: reference\n---\n\n{MEMORY_TOPIC}\n")
+
+
+def run_settings(memory: Path | None = None, on: bool = True) -> list[str]:
+    """Per-run flag settings, so nothing is saved to the user's settings: the repo's .mcp.json servers left out, and in
+    a memory scenario auto-memory on (or off) in the seeded folder, whatever the user's own `autoMemoryEnabled` says
+    (flag settings override user and project settings)."""
+    settings: dict[str, object] = {}
+    if servers := project_mcp_servers():
+        settings["disabledMcpjsonServers"] = servers
+    if memory is not None:
+        settings |= {"autoMemoryEnabled": on, "autoMemoryDirectory": str(memory)}
+    return ["--settings", json.dumps(settings)] if settings else []
+
+
 def project_mcp_servers() -> list[str]:
     """Servers a repo-root .mcp.json defines. Captures leave them out: interactive mode would stop at its approval
     dialog, -p loads them unasked, and they are local tooling, not Claude Code's defaults."""
@@ -351,8 +395,10 @@ def run_one(stub: _Stub, sc: Scenario, model: str, sink: Path, timeout: int, tre
         stub.sink, stub.count, stub.last = sink, 0, 0.0
     env = clean_env(sc, f"http://127.0.0.1:{stub.server_address[1]}")
     model = sc.model or model
-    servers = project_mcp_servers()  # per-run flag settings: nothing is saved to the user's settings
-    model_args = ["--model", model] + (["--settings", json.dumps({"disabledMcpjsonServers": servers})] if servers else [])
+    memory = Path(tempfile.mkdtemp(prefix="pico-memory-")) if sc.memory else None  # to the Trash after the run
+    if memory is not None:
+        seed_memory(memory)
+    model_args = ["--model", model] + run_settings(memory, sc.memory == "on")
     cmd = ["claude", "hi", *model_args, *sc.args]
     problems: list[str] = []
     warnings: list[str] = []
@@ -393,6 +439,8 @@ def run_one(stub: _Stub, sc: Scenario, model: str, sink: Path, timeout: int, tre
     finally:
         with stub.lock:
             n, stub.sink = stub.count, None
+        if memory is not None:
+            to_trash(memory)
     if n == 0:
         problems.insert(0, "no request captured")
     status = {"scenario": sc.name, "model": model, "requests": n, "tree": tree, "ok": not problems,
@@ -690,6 +738,7 @@ PART_MARKERS = [
     ("plan-mode", r"^Plan mode is active"),
     ("date", r"^Today's date is"),
     ("claude-md", r"^Codebase and user instructions are shown below"),
+    ("auto-memory", r"^Auto-memory is shown below"),
     ("user-context", r"^As you answer the user's questions"),
     ("attribution", r"^Attribution for git commits"),
     ("toolsearch-unavailable", r"^ToolSearch is no longer available"),
@@ -790,6 +839,11 @@ def load_requests(sink: Path) -> list[Request]:
     return reqs
 
 
+def is_subagent(r: Request) -> bool:
+    """A subagent's request: Claude Code marks it in the billing header block (`cc_is_subagent=true`)."""
+    return any("cc_is_subagent=true" in b.get("text", "") for b in r.system[:1])
+
+
 def main_request(reqs: list[Request]) -> Request | None:
     """The first request that carries the user's 'hi' (interactive sessions send a quota probe before it; later ones
     are retries and a fallback). Stream-json step scenarios send other text: their first main request."""
@@ -830,7 +884,8 @@ def render_matrix(version: str, model: str, runs: dict[str, list[Request]], scs:
            "the scripted session). One row per scenario; sizes are characters, tokens ≈ chars/4.",
            "Generated by `pico-dev/scripts/capture.py summarize`, redacted. Markers: "
            f"`{CUSTOM}` = text passed to `--system-prompt`, `{APPEND}` = `--append-system-prompt`, "
-           f"`{FILE_PROMPT}` = `--system-prompt-file`.", "",
+           f"`{FILE_PROMPT}` = `--system-prompt-file`, `--settings MEMORY` / `MEMORY-OFF` = auto-memory on / off "
+           "in a seeded folder ([memory.md](memory.md)).", "",
            "| Scenario | Flags | `system[]` blocks (chars) | Main prompt | Tools up front (n · desc+schema) "
            "| Added / deferred | CLAUDE.md | Git status | Requests |",
            "|---|---|---|---|---|---|---|---|---|"]
@@ -839,7 +894,8 @@ def render_matrix(version: str, model: str, runs: dict[str, list[Request]], scs:
         if r is None:
             continue
         sc = scs[name]
-        args = (("--model", sc.model) if sc.model else ()) + sc.args
+        memory = {"on": ("--settings", "MEMORY"), "off": ("--settings", "MEMORY-OFF")}.get(sc.memory, ())
+        args = (("--model", sc.model) if sc.model else ()) + sc.args + memory
         flags = " ".join(a if a else '""' for a in args).replace(CUSTOM, "X").replace(APPEND, "Y")
         flags = redact(flags).replace(str(CAPTURES), "…")
         flags = re.sub(r"\S*system-prompt-file\.md", "FILE", flags) or "—"
@@ -922,7 +978,7 @@ def render_diffs(mode: str, base: Request, runs: dict[str, list[Request]]) -> li
            "prompt are left out; see the matrix for them.", ""]
     other = "print" if mode == "interactive" else None
     names = [n for n in runs if n.startswith(f"{mode}-") and n != f"{mode}-default"
-             and not any(x in n for x in ("-model-", "-mode-", "-switch-"))]  # in models.md / permission-modes.md
+             and not any(x in n for x in ("-model-", "-mode-", "-switch-", "-memory"))]  # in their own files
     if other and f"{other}-default" in runs:
         names.insert(0, f"{other}-default")
     for name in names:
@@ -958,6 +1014,9 @@ def _condense(p: Part) -> str:
         return "\n\n".join(body)
     if p.key == "user-context":
         return re.sub(r"(# userEmail\n).*?(?=\n# |\Z)", r"\1<USER_EMAIL_CONTEXT>", p.text, flags=re.S)
+    if p.key == "auto-memory":  # the user's memory index: only the line capture.py seeds stays
+        return re.sub(rf"^> (?!.*{MEMORY_INDEX}).*$", lambda m: f"> <MEMORY_LINE: {chars(len(m.group(0)) - 2)} chars>",
+                      p.text, flags=re.M)
     return p.text
 
 
@@ -1542,6 +1601,96 @@ def render_permission_modes(version: str, runs: dict[str, list[Request]], scs: d
     return "\n".join(out)
 
 
+def memory_section(main_prompt: str) -> str:
+    """The `# Memory` section of a main prompt, up to the next top-level heading; "" if it has none."""
+    m = re.search(r"^# Memory\n.*?(?=^# |\Z)", main_prompt, re.M | re.S)
+    return m.group(0).strip("\n") if m else ""
+
+
+def places(r: Request, needle: str) -> list[str]:
+    """Where `needle` occurs in a request: a `system[]` block, a context part, the user's text, the tools, or another
+    message block (a tool call or result)."""
+    out = [f"`system[{i}]`" for i, b in enumerate(r.system) if needle in b.get("text", "")]
+    out += [f"system turn `{p.key}`" for p in r.turn_parts if needle in p.text]
+    out += [f"reminder `{p.key}`" for p in r.reminder_parts if needle in p.text]
+    out += ["user text"] if needle in r.user_text else []
+    out += ["tools"] if needle in json.dumps(r.tools) else []
+    blocks = [b for m in r.body.get("messages", []) for b in _as_blocks(m) if b.get("type") != "text"]
+    out += ["other message block"] if needle in json.dumps(blocks) else []
+    return list(dict.fromkeys(out))
+
+
+def render_memory(version: str, runs: dict[str, list[Request]], scs: dict[str, Scenario],
+                  statuses: dict[str, dict] | None = None) -> str:
+    statuses = statuses or {}
+    names = [n for n, sc in scs.items() if sc.memory]
+    out = [f"# Auto-memory — Claude Code {version}", "",
+           "Generated from the `*-memory*` scenarios, redacted. Each run passes flag settings of its own, "
+           "`--settings '{\"autoMemoryEnabled\": true, \"autoMemoryDirectory\": <folder>}'` (`false` in "
+           "`*-memory-off`), so the user's own `autoMemoryEnabled` and memory files play no part. The folder is new "
+           "for each run. Its "
+           f"`MEMORY.md` index has one line, carrying `{MEMORY_INDEX}`, which links to a topic file carrying "
+           f"`{MEMORY_TOPIC}`.", "",
+           "## Where the memory text goes", "",
+           "The first main request of each scenario. In `print-memory-agent-*` the stub answers it with an Agent call, "
+           "and the next row is the first request of that subagent (Claude Code marks it `cc_is_subagent=true` in "
+           "`system[0]`). \"Same as main\" = the main agent's `system[2]`, byte for byte.", "",
+           "| Scenario | Auto-memory | Request | `system[2]` | `# Memory` section | `MEMORY.md` index | Topic file "
+           "| Read, Write, Edit |",
+           "|---|---|---|---|---|---|---|---|"]
+    for name in names:
+        sc, reqs = scs[name], runs.get(name, [])
+        main = main_request(reqs)
+        rows: list[tuple[str, Request | None]] = [("main", main)]
+        rows += [(f"subagent `{x.partition(':')[2]}`", next((r for r in main_requests(reqs) if is_subagent(r)), None))
+                 for x in sc.replies if x.startswith("agent:")]
+        for label, r in rows:
+            if r is None:
+                out.append(f"| `{name}` | {sc.memory} | {label}: not captured | — | — | — | — | — |")
+                continue
+            prompt = r.main_prompt
+            if label != "main" and main is not None and prompt == main.main_prompt:
+                kind = "same as main"
+            elif label != "main":
+                kind = "its own"
+            else:
+                kind = "custom" if CUSTOM in prompt or FILE_PROMPT in prompt else "default"
+            section = memory_section(prompt)
+            tools = {t.get("name") for t in r.tools}
+            have = [t for t in ("Read", "Write", "Edit") if t in tools]
+            out.append(f"| `{name}` | {sc.memory} | {label} | {kind} ({chars(len(prompt))}) "
+                       f"| {f'yes ({chars(len(section))})' if section else 'no'} "
+                       f"| {', '.join(places(r, MEMORY_INDEX)) or 'no'} | {', '.join(places(r, MEMORY_TOPIC)) or 'no'} "
+                       f"| {', '.join(have) or 'none'} (of {len(r.tools)} tools) |")
+    failed = [n for n in names if not statuses.get(n, {}).get("ok", True)]
+    if failed:
+        out += ["", "Failed runs (see `matrix.md`): " + ", ".join(f"`{n}`" for n in failed) + "."]
+    out.append("")
+    base, mem = main_request(runs.get("print-default", [])), main_request(runs.get("print-memory", []))
+    if mem is not None:
+        section, prompt = memory_section(mem.main_prompt), mem.main_prompt
+        out += ["## The `# Memory` section (`print-memory`)", ""]
+        if section:
+            start = prompt.find(section)
+            before = re.findall(r"^# .+$", prompt[:start], re.M)
+            after = re.search(r"^# .+$", prompt[start + len(section):], re.M)
+            spot = ", ".join(x for x in (f"after `{before[-1]}`" if before else "",
+                                         f"before `{after.group(0)}`" if after else "") if x)
+            out += [f"{chars(len(section))} chars of `system[2]`{f', {spot}' if spot else ''}.", "",
+                    fence(redact(section)), ""]
+        else:
+            out += ["_`system[2]` has no `# Memory` section._", ""]
+        if base is not None:
+            state = "on" if memory_section(base.main_prompt) else "off"
+            out += [f"Tool definitions {'equal' if mem.tools == base.tools else '**differ from**'} `print-default`'s "
+                    f"(auto-memory {state} there, by the capturing machine's settings).", ""]
+        for p in mem.parts("auto-memory"):
+            out += ["## The `auto-memory` reminder (`print-memory`)", "",
+                    f"A `<system-reminder>` block of the first user message, {chars(len(p.text))} chars. Lines of a "
+                    "memory index other than the seeded one would show as their sizes.", "", fence(render_part(p)), ""]
+    return "\n".join(out)
+
+
 def cmd_summarize(ns: argparse.Namespace) -> int:
     version = ns.version or cc_version()
     root = CAPTURES / version
@@ -1562,7 +1711,8 @@ def cmd_summarize(ns: argparse.Namespace) -> int:
     files = {"matrix.md": render_matrix(version, model, runs, scs, statuses),
              "modes.md": render_modes(version, runs),
              "models.md": render_models(version, runs),
-             "permission-modes.md": render_permission_modes(version, runs, scs, statuses)}
+             "permission-modes.md": render_permission_modes(version, runs, scs, statuses),
+             "memory.md": render_memory(version, runs, scs, statuses)}
     for mode in ("print", "interactive"):
         files[f"system-prompt-{mode}.md"] = render_system(version, mode, runs)
         files[f"context-{mode}.md"] = render_context(version, mode, runs)

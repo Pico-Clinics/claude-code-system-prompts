@@ -142,6 +142,38 @@ DEFERRED = ("The following deferred tools are now available via ToolSearch. Thei
             "context7\n\nIf the user's request might be served by one of these servers, call ToolSearch.")
 
 
+MEMORY_SECTION = ("# Memory\n\nYou have a persistent file-based memory at "
+                  f"`{HOME}/.claude/projects/{SLUG}-Projects-x/memory/`. Write to it with the Write tool.")
+
+
+def memory_reminder(*lines: str) -> str:
+    """The auto-memory reminder as 2.1.357 sends it: each MEMORY.md line quoted with "> "."""
+    return ("Auto-memory is shown below.\n\n"
+            f"Contents of {HOME}/.claude/projects/{SLUG}-Projects-x/memory/MEMORY.md (user's auto-memory, persists "
+            "across conversations):\n\n"
+            "Each line's leading \"> \" was added here: leave it out of edits to the file.\n\n"
+            + "\n".join(f"> {ln}" for ln in lines))
+
+
+# The line capture.py seeds, then one of a user's own index, which the evidence must condense away.
+SEEDED_LINES = (f"- [Capture probe](capture-probe.md) — {cap.MEMORY_INDEX}",
+                "- [Private](p.md) — SENTINEL-MEMORY-LINE")
+
+
+def memory_body(*, section: bool = True, index: bool = True, subagent: bool = False, prompt: str = "",
+                tools: tuple[str, ...] = ("Read", "Write", "Edit"), user_text: str = "hi") -> dict:
+    """A request of a memory scenario: the `# Memory` section in system[2] and the MEMORY.md reminder after CLAUDE.md;
+    `subagent` marks it as a subagent's in the billing header block, as 2.1.357 does."""
+    reminders = REMINDERS[:1] + ((memory_reminder(*SEEDED_LINES),) if index else ()) + REMINDERS[1:]
+    body = request(user_text, reminders=reminders)
+    prompt = prompt or "\nYou are an agent working with the user.\n\n# Session-specific guidance\n - bullet\n\n"
+    body["system"][2]["text"] = prompt + (MEMORY_SECTION + "\n\n" if section else "") + "# Environment\n - x"
+    if subagent:
+        body["system"][0]["text"] += " cc_is_subagent=true;"
+    body["tools"] = [tool(n) for n in tools]
+    return body
+
+
 @functools.cache
 def all_scenarios() -> dict[str, cap.Scenario]:
     return {s.name: s for s in cap.scenarios(Path("FILE"))}
@@ -261,7 +293,17 @@ def leaky_runs() -> dict[str, list[cap.Request]]:
     custom["system"][2]["text"] = f"{cap.CUSTOM} for {LEAK}"
     interactive = {"tools": ("AskUserQuestion", "Bash", "Read"), "tool_tag": " (interactive)",
                    "main_extra": f"\nInteractive adds {LEAK}.\n"}  # so the print-vs-interactive diffs show text
+    def with_memory(body: dict, subagent: bool = False) -> dict:
+        reminder = memory_reminder(f"- [Probe](probe.md) — {cap.MEMORY_INDEX} {LEAK}", f"- [Private](p.md) {LEAK}")
+        body["messages"][0]["content"].insert(1, {"type": "text",
+                                                  "text": f"<system-reminder>\n{reminder}\n</system-reminder>\n"})
+        if subagent:
+            body["system"][0]["text"] += " cc_is_subagent=true;"
+        return body
     return {
+        "print-memory": [req(with_memory(leaky_body()))],
+        "print-memory-agent-fork": [req(with_memory(leaky_body())),
+                                    req(with_memory(leaky_body(user_text="Reply with ok."), subagent=True))],
         "print-default": [req(probe_body()), req(leaky_body())],
         "interactive-default": [req(leaky_body(**interactive))],
         "print-model-opus-5-6": [req(leaky_body(model="claude-opus-5-6", tag="BBBB",
@@ -430,6 +472,15 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(cap.listed_names(SKILLS_PART), ["kit:review-pr", "ship-local (ship)", "code-review"])
         self.assertEqual(cap.listed_names("Available agent types:\n- Explore: read-only (Tools: Read)"), ["Explore"])
 
+    def test_split_parts_recognises_the_auto_memory_reminder(self) -> None:
+        r = cap.Request(memory_body(), {})
+        self.assertEqual([p.key for p in r.reminder_parts], ["claude-md", "auto-memory", "user-context", "attribution"])
+
+    def test_is_subagent_reads_the_billing_header(self) -> None:
+        self.assertFalse(cap.is_subagent(cap.Request(memory_body(), {})))
+        self.assertTrue(cap.is_subagent(cap.Request(memory_body(subagent=True), {})))
+        self.assertFalse(cap.is_subagent(cap.Request(probe_body(), {})))  # a string system prompt
+
     def test_deferred_names_stop_at_the_server_note(self) -> None:
         r = cap.Request(request(system_turn=DEFERRED + "\n\n" + SYSTEM_TURN), {})
         self.assertEqual(cap.deferred_names(r), ["ExitPlanMode", "Monitor", "McpTaskCheck"])
@@ -469,6 +520,14 @@ class CondenseTests(unittest.TestCase):
         self.assertNotIn("SENTINEL", out)
         self.assertNotIn("library docs", out)
 
+    def test_auto_memory_keeps_only_the_seeded_line(self) -> None:
+        out = cap.render_part(cap.Part("auto-memory", memory_reminder(*SEEDED_LINES)))
+        self.assertIn(f"> {SEEDED_LINES[0]}", out)
+        self.assertIn(f"> <MEMORY_LINE: {len(SEEDED_LINES[1])} chars>", out)
+        self.assertIn("Auto-memory is shown below.", out)
+        self.assertNotIn("SENTINEL", out)
+        self.assertNotIn(HOME, out)
+
     def test_mcp_instructions_keep_server_names_only(self) -> None:
         text = ("# MCP Server Instructions\n\nThe following MCP servers have provided instructions:\n\n"
                 "## docs\nUse the docs server. SENTINEL-MCP\n\n## context7\nCall it first.\n")
@@ -495,6 +554,8 @@ class ScenarioTests(unittest.TestCase):
             "unknown step kind": {"steps": (("jump", ""),)},
             "unknown permission mode": {"steps": (("mode", "yolo"),)},
             "reply neither text nor bash": {"steps": (("say", "hi"),), "replies": ("ls",)},
+            "agent reply without a type": {"steps": (("say", "hi"),), "replies": ("agent:",)},
+            "unknown memory state": {"memory": "maybe"},
         }
         for label, kw in bad.items():
             with self.subTest(label), self.assertRaises(ValueError):
@@ -505,11 +566,27 @@ class ScenarioTests(unittest.TestCase):
         cap.Scenario("x", "interactive", ("--permission-mode", "plan"), "")
         steps = (("say", "hi"), ("send", "go"), ("tool_call", ""), ("result", ""),
                  *(("mode", m) for m in cap.MODES))
-        sc = cap.Scenario("x", "print", (), "", steps=steps, replies=("text", "bash:sleep 1"))
+        sc = cap.Scenario("x", "print", (), "", steps=steps, replies=("text", "bash:sleep 1", "agent:general-purpose"))
         self.assertEqual(sc.steps, steps)
+        for memory in ("", "on", "off"):
+            cap.Scenario("x", "interactive", (), "", memory=memory)
 
     def test_every_built_in_scenario_is_valid(self) -> None:
         self.assertEqual(len(all_scenarios()), len(cap.scenarios(Path("FILE"))))
+
+    def test_memory_scenarios(self) -> None:
+        memory = {n: s for n, s in all_scenarios().items() if s.memory}
+        agents = {f"print-memory-agent-{a.lower()}{x}" for a in cap.SUBAGENTS for x in ("", "-system-prompt-file")}
+        self.assertEqual(set(memory), {f"{m}-memory{x}" for m in ("print", "interactive")
+                                       for x in ("", "-system-prompt-file", "-off")} | agents)
+        self.assertEqual({n for n, s in memory.items() if s.memory == "off"},
+                         {"print-memory-off", "interactive-memory-off"})
+        for a in cap.SUBAGENTS:
+            for x in ("", "-system-prompt-file"):
+                sc = memory[f"print-memory-agent-{a.lower()}{x}"]
+                self.assertEqual((sc.mode, sc.steps, sc.replies), ("print", (("say", "hi"),), (f"agent:{a}",)))
+                # --prompt-file runs exactly the scenarios whose names end in -system-prompt-file
+                self.assertEqual("--system-prompt-file" in sc.args, bool(x))
 
     def test_mode_run_name(self) -> None:
         self.assertEqual(cap.mode_run_name("plan"), "print-plan-mode")
@@ -546,6 +623,7 @@ class ScenarioTests(unittest.TestCase):
         cap.render_permission_modes("9.9.9", runs, scs)
         cap.render_modes("9.9.9", runs)
         cap.render_matrix("9.9.9", "m", runs, scs)
+        cap.render_memory("9.9.9", runs, scs)
         for mode in ("print", "interactive"):
             cap.render_system("9.9.9", mode, runs)
             cap.render_context("9.9.9", mode, runs)
@@ -584,6 +662,13 @@ class StubTests(unittest.TestCase):
     def test_reply_message_matches_the_events(self) -> None:
         msg = cap.reply_message(cap.reply_events("claude-x", "bash:ls"))
         self.assertEqual((msg["stop_reason"], msg["content"][0]["input"]["command"]), ("tool_use", "ls"))
+
+    def test_agent_reply_starts_that_subagent(self) -> None:
+        msg = cap.reply_message(cap.reply_events("claude-x", "agent:Explore"))
+        block = msg["content"][0]
+        self.assertEqual((msg["stop_reason"], block["type"], block["name"]), ("tool_use", "tool_use", "Agent"))
+        self.assertEqual(block["input"]["subagent_type"], "Explore")
+        self.assertTrue(block["input"]["prompt"] and block["input"]["description"])
 
     def test_saves_the_body_and_allow_listed_headers_only(self) -> None:
         tmp = tmpdir(self)
@@ -672,6 +757,44 @@ class RunTests(unittest.TestCase):
             self.assertEqual(cap.project_mcp_servers(), ["a", "b"])
             (self.tmp / ".mcp.json").write_text("not json")
             self.assertEqual(cap.project_mcp_servers(), [])
+
+    def test_run_settings_merge_into_one_flag(self) -> None:
+        self.assertEqual(cap.run_settings(), [])
+        folder = self.tmp / "mem"
+        self.assertEqual(json.loads(cap.run_settings(folder, False)[1]),
+                         {"autoMemoryEnabled": False, "autoMemoryDirectory": str(folder)})
+        (self.tmp / "repo" / ".mcp.json").write_text(json.dumps({"mcpServers": {"local": {}}}))
+        flag, value = cap.run_settings(folder)
+        self.assertEqual((flag, json.loads(value)), ("--settings", {"disabledMcpjsonServers": ["local"],
+                                                                     "autoMemoryEnabled": True,
+                                                                     "autoMemoryDirectory": str(folder)}))
+
+    def test_memory_run_seeds_a_folder_then_trashes_it(self) -> None:
+        (self.tmp / "repo" / ".mcp.json").write_text(json.dumps({"mcpServers": {"local": {}}}))
+        for name, on in (("print-memory", True), ("print-memory-off", False)):
+            with self.subTest(name):
+                seen: dict[str, Any] = {}
+
+                def fake_run(cmd: list[str], *args: object, **kw: object) -> subprocess.CompletedProcess:
+                    settings = json.loads(cmd[cmd.index("--settings") + 1])
+                    folder = Path(settings["autoMemoryDirectory"])
+                    seen.update(settings=settings, folder=folder, files=sorted(p.name for p in folder.iterdir()),
+                                index=(folder / "MEMORY.md").read_text(),
+                                topic=(folder / "capture-probe.md").read_text())
+                    self.post_main(kw["env"])  # type: ignore[arg-type]
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+
+                stub = start_stub(self)
+                with mock.patch.object(cap.subprocess, "run", side_effect=fake_run) as run:
+                    cap.run_one(stub, all_scenarios()[name], "claude-opus-5-5", self.tmp / "captures" / name, 5)
+                self.assertEqual(run.call_args.args[0].count("--settings"), 1)
+                self.assertEqual(seen["settings"]["autoMemoryEnabled"], on)
+                self.assertEqual(seen["settings"]["disabledMcpjsonServers"], ["local"])
+                self.assertEqual(seen["files"], ["MEMORY.md", "capture-probe.md"])
+                self.assertEqual(seen["index"], f"{SEEDED_LINES[0]}\n")
+                self.assertIn(cap.MEMORY_TOPIC, seen["topic"])
+                self.assertFalse(seen["folder"].exists())
+                self.assertTrue(any(p.name.startswith(seen["folder"].name) for p in (self.tmp / "trash").iterdir()))
 
     def test_session_id_of_skips_files_without_an_id(self) -> None:
         bodies = [probe_body(), "not json", {"metadata": {"user_id": "not json"}},
@@ -1050,6 +1173,14 @@ class RenderTests(unittest.TestCase):
         text = cap.render_matrix("9.9.9", "m", {"print-default": [r]}, all_scenarios())
         self.assertRegex(text, r"(?m)^\| `print-default` \|.*\| 0 / 3 \|")
 
+    def test_matrix_names_the_memory_settings(self) -> None:
+        scs = {n: all_scenarios()[n] for n in ("print-memory", "print-memory-off", "print-memory-system-prompt-file")}
+        text = cap.render_matrix("9.9.9", "m", {n: [cap.Request(request(), {})] for n in scs}, scs)
+        self.assertRegex(text, r"(?m)^\| `print-memory` \| `--settings MEMORY` \|")
+        self.assertRegex(text, r"(?m)^\| `print-memory-off` \| `--settings MEMORY-OFF` \|")
+        self.assertRegex(text, r"(?m)^\| `print-memory-system-prompt-file` \| "
+                               r"`--system-prompt-file FILE --settings MEMORY` \|")
+
     def test_matrix_lists_scenarios_not_captured_or_failed(self) -> None:
         scs = {n: all_scenarios()[n] for n in ("print-default", "print-append", "interactive-default", "print-bare")}
         main = cap.Request(request(), {})
@@ -1089,16 +1220,97 @@ class RenderTests(unittest.TestCase):
                 "print-append": run(base_text + "\n\n" + cap.APPEND), "print-bare": run(base_text),
                 "print-system-prompt": run(cap.CUSTOM), "print-system-prompt-file": run(cap.FILE_PROMPT + "\n"),
                 "print-trimmed": run(cap.CUSTOM), "print-model-opus-5-6": run(base_text + "\n\nModel."),
-                "print-mode-bypass": run(base_text + "\n\nMode."), "print-switch-between-turns": run(base_text + "\nX")}
+                "print-mode-bypass": run(base_text + "\n\nMode."), "print-switch-between-turns": run(base_text + "\nX"),
+                "print-memory": run(base_text + "\n\n# Memory\nx")}
         out = "\n".join(cap.render_diffs("print", runs["print-default"][0], runs))
         self.assertIn("### `print-append`", out)
         self.assertIn("+" + cap.APPEND, section(out, "### `print-append`"))
         self.assertIn("_No change._", section(out, "### `print-bare`"))
         for skipped in ("print-system-prompt", "print-system-prompt-file", "print-trimmed", "print-model-opus-5-6",
-                        "print-mode-bypass", "print-switch-between-turns", "interactive-default"):
+                        "print-mode-bypass", "print-switch-between-turns", "interactive-default", "print-memory"):
             self.assertNotIn(f"### `{skipped}`", out)
         interactive = "\n".join(cap.render_diffs("interactive", runs["interactive-default"][0], runs))
         self.assertIn("### `print-default`", interactive)
+
+
+class MemoryRenderTests(unittest.TestCase):
+    def runs(self) -> dict[str, list[cap.Request]]:
+        def req(**kw: Any) -> cap.Request:
+            return cap.Request(memory_body(**kw), {})
+        own = "\nYou are a file search specialist.\n\n"
+        return {"print-default": [req(section=False, index=False)],
+                "print-memory": [cap.Request(probe_body(), {}), req()],
+                "print-memory-system-prompt-file": [req(section=False, prompt=cap.FILE_PROMPT + "\n")],
+                "print-memory-off": [req(section=False, index=False)],
+                "print-memory-agent-explore": [req(), req(subagent=True, section=False, index=False, prompt=own,
+                                                          tools=("Bash", "Read"), user_text="Reply with the word ok.")],
+                "print-memory-agent-fork": [req(), req(subagent=True, user_text="Reply with the word ok.")],
+                "print-memory-agent-general-purpose": [req()]}  # its subagent never sent a request
+
+    def rows(self, text: str) -> dict[tuple[str, str], list[str]]:
+        out = {}
+        for line in section(text, "## Where the memory text goes").splitlines():
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            if line.startswith("| `"):
+                out[(cells[0].strip("`"), cells[2])] = cells
+        return out
+
+    def test_table_shows_where_each_marker_lands(self) -> None:
+        text = cap.render_memory("9.9.9", self.runs(), all_scenarios())
+        rows = self.rows(text)
+        main = rows[("print-memory", "main")]
+        self.assertEqual(main[1], "on")
+        self.assertTrue(main[3].startswith("default ("), main)
+        self.assertEqual(main[4], f"yes ({len(MEMORY_SECTION):,})")
+        self.assertEqual(main[5:7], ["reminder `auto-memory`", "no"])
+        self.assertEqual(main[7], "Read, Write, Edit (of 3 tools)")
+        custom = rows[("print-memory-system-prompt-file", "main")]
+        custom_prompt = memory_body(section=False, prompt=cap.FILE_PROMPT + "\n")["system"][2]["text"]
+        self.assertEqual((custom[3], custom[4], custom[5]),
+                         (f"custom ({len(custom_prompt)})", "no", "reminder `auto-memory`"))
+        off = rows[("print-memory-off", "main")]
+        self.assertEqual((off[1], off[4], off[5]), ("off", "no", "no"))
+        explore = rows[("print-memory-agent-explore", "subagent `Explore`")]
+        own = self.runs()["print-memory-agent-explore"][1].main_prompt
+        self.assertEqual((explore[3], explore[4], explore[5], explore[7]),
+                         (f"its own ({len(own):,})", "no", "no", "Read (of 2 tools)"))
+        fork = rows[("print-memory-agent-fork", "subagent `fork`")]
+        self.assertTrue(fork[3].startswith("same as main ("), fork)
+        self.assertEqual(fork[5], "reminder `auto-memory`")
+        self.assertIn(("print-memory-agent-general-purpose", "subagent `general-purpose`: not captured"), rows)
+        # scenarios with no capture at all get a row too
+        self.assertIn(("interactive-memory", "main: not captured"), rows)
+
+    def test_sections_quote_the_memory_section_and_reminder(self) -> None:
+        text = cap.render_memory("9.9.9", self.runs(), all_scenarios())
+        # section() would stop at the quoted "# Memory" heading, so these look in the whole file
+        self.assertIn(f"{len(MEMORY_SECTION):,} chars of `system[2]`, after `# Session-specific guidance`, before "
+                      "`# Environment`.", text)
+        self.assertIn("persistent file-based memory at `~/.claude/projects/-Users-<USER>-Projects-x/memory/`", text)
+        self.assertIn("Tool definitions equal `print-default`'s (auto-memory off there", text)
+        reminder = section(text, "## The `auto-memory` reminder")
+        self.assertIn(SEEDED_LINES[0], reminder)
+        self.assertNotIn("SENTINEL", text)
+        self.assertEqual(cap.find_leaks(text), [])
+
+    def test_failed_runs_are_named(self) -> None:
+        statuses = {"print-memory-agent-fork": {"ok": False, "problems": ["no result"]}, "print-memory": {"ok": True}}
+        text = cap.render_memory("9.9.9", self.runs(), all_scenarios(), statuses)
+        self.assertIn("Failed runs (see `matrix.md`): `print-memory-agent-fork`.", text)
+
+    def test_without_a_print_memory_capture_only_the_table_is_written(self) -> None:
+        text = cap.render_memory("9.9.9", {}, all_scenarios())
+        self.assertIn("| `print-memory` | on | main: not captured |", text)
+        self.assertNotIn("## The `# Memory` section", text)
+
+    def test_memory_section_and_places(self) -> None:
+        prompt = memory_body()["system"][2]["text"]
+        self.assertEqual(cap.memory_section(prompt), MEMORY_SECTION)
+        self.assertEqual(cap.memory_section("# Memory, notes and feedback\nOther models."), "")
+        r = cap.Request(memory_body(), {})
+        self.assertEqual(cap.places(r, "persistent file-based memory"), ["`system[2]`"])
+        self.assertEqual(cap.places(r, cap.MEMORY_INDEX), ["reminder `auto-memory`"])
+        self.assertEqual(cap.places(r, "absent"), [])
 
 
 class RedactionSweepTests(unittest.TestCase):
@@ -1109,7 +1321,8 @@ class RedactionSweepTests(unittest.TestCase):
         files = {"matrix.md": cap.render_matrix("9.9.9", "claude-opus-5-5", runs, scs),
                  "modes.md": cap.render_modes("9.9.9", runs),
                  "models.md": cap.render_models("9.9.9", runs),
-                 "permission-modes.md": cap.render_permission_modes("9.9.9", runs, scs)}
+                 "permission-modes.md": cap.render_permission_modes("9.9.9", runs, scs),
+                 "memory.md": cap.render_memory("9.9.9", runs, scs)}
         for mode in ("print", "interactive"):
             files[f"system-prompt-{mode}.md"] = cap.render_system("9.9.9", mode, runs)
             files[f"context-{mode}.md"] = cap.render_context("9.9.9", mode, runs)
@@ -1137,6 +1350,11 @@ class RedactionSweepTests(unittest.TestCase):
         self.assertIn("### Changes to `system[2]` or the tools", files["permission-modes.md"])
         self.assertIn("`path` parameter description", files["modes.md"])
         self.assertIn("## Plan mode", files["modes.md"])
+        self.assertIn("Your memory is at ~/.claude/projects/-Users-<USER>-Projects-x/memory/", files["memory.md"])
+        reminder = section(files["memory.md"], "## The `auto-memory` reminder")
+        self.assertIn(f"{cap.MEMORY_INDEX} ~/Projects/x <EMAIL> <UUID>", reminder)
+        self.assertIn("<MEMORY_LINE:", reminder)
+        self.assertIn("| subagent `fork` | same as main", files["memory.md"])
         redacted = "Interactive adds ~/Projects/x <EMAIL> <UUID>."
         self.assertIn(redacted, section(files["modes.md"], "## Main prompt diff"))
         self.assertIn(redacted, section(files["system-prompt-interactive.md"], "### `print-default`"))
@@ -1174,7 +1392,8 @@ class SummarizeTests(unittest.TestCase):
 
     def test_writes_all_files_without_leaks(self) -> None:
         files = self.summarize()
-        self.assertEqual(set(files), {"matrix.md", "modes.md", "models.md", "permission-modes.md", "system-prompt-print.md",
+        self.assertEqual(set(files), {"matrix.md", "modes.md", "models.md", "permission-modes.md", "memory.md",
+                                      "system-prompt-print.md",
                                       "system-prompt-interactive.md",
                                       "context-print.md", "context-interactive.md", "tools-print.md",
                                       "tools-interactive.md"})
@@ -1235,7 +1454,7 @@ class SummarizeTests(unittest.TestCase):
                                   str(dest)], cwd=self.tmp, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(res.returncode, 0, res.stderr)
             outputs.append({p.name: p.read_bytes() for p in sorted((dest / "9.9.9").iterdir())})
-        self.assertEqual(len(outputs[0]), 10)
+        self.assertEqual(len(outputs[0]), 11)
         self.assertEqual(outputs[0], outputs[1])
 
 
