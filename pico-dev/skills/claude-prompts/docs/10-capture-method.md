@@ -14,22 +14,28 @@ catalog lags behind.
      had: the Easel chart line in `system[2]` and one sentence of the `code-review` skill description.
    - `-p` scenarios add `--no-session-persistence` (that flag works only with `-p`).
    - `print-stream-json` sends the prompt as a stream-json message on stdin instead of as an argument.
+   - `print-switch-*` drive a stream-json session step by step: user messages and `set_permission_mode` control
+     requests. For these the stub answers each request (text "ok", or a scripted Bash call), so later turns happen.
+   - Servers in a repo-root `.mcp.json` are left out with a per-run `--settings '{"disabledMcpjsonServers": […]}'`:
+     interactive mode would wait at their approval dialog, and they aren't Claude Code defaults. Nothing is saved.
    - Interactive scenarios run under a pseudo-terminal (`script -q /dev/null claude …`). They are stopped once requests
      settle, and the transcript of the session they created is moved to the Trash.
 3. The stub saves each request body plus an **allow-list of headers** (`anthropic-beta`, `anthropic-version`,
-   `user-agent`, `x-app`), then answers HTTP 400. Auth headers are never written, and nothing reaches Anthropic.
+   `user-agent`, `x-app`), then answers HTTP 400 (except in `print-switch-*`). Auth headers are never written, and nothing reaches Anthropic.
 4. `summarize` picks the **first** request carrying the user's `hi`. It skips the interactive quota probe, the retries
    and the flattened fallback ([01](01-request-anatomy.md)). It then writes redacted Markdown into
-   `evidence/<version>/`, including `modes.md` (`-p` vs interactive) and `models.md` (per-model diff,
-   [12](12-prompts-by-model.md)).
+   `evidence/<version>/`, including `modes.md` (`-p` vs interactive), `models.md` (per-model diff,
+   [12](12-prompts-by-model.md)) and `permission-modes.md` ([13](13-permission-modes.md)).
 5. A difference seen in only one capture may be start-up timing (feature flags, MCP servers still connecting).
    Re-run that scenario before you trust it.
+6. Don't edit files in the repo during a run: the git status in `user-context` would then differ between
+   scenarios. `run` warns and exits 1 if the working tree changed.
 
 ## Commands (from the source repo root)
 
 ```bash
-python3 -I pico-dev/scripts/capture.py scenarios                       # list the 33 scenarios
-python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~2 min); raw → pico-dev/.captures/<ver>/
+python3 -I pico-dev/scripts/capture.py scenarios                       # list the 56 scenarios
+python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~3 min); raw → pico-dev/.captures/<ver>/
 python3 -I pico-dev/scripts/capture.py run --scenario print-default    # one scenario (repeatable)
 python3 -I pico-dev/scripts/capture.py summarize                       # redacted evidence → skills/claude-prompts/evidence/<ver>/
 python3 -I pico-dev/scripts/capture.py check-leaks pico-dev            # scan for emails, UUIDs, home paths, username

@@ -41,7 +41,8 @@ cache layout.
 ## Plan mode in `-p`
 
 `--permission-mode plan` works in `-p`. It adds a plan-mode note to the system turn (2,016 chars; interactive 2,455),
-and it does **not** change `system[2]` or the tool list.
+and it does **not** change `system[2]` or the tool list. A running `-p` session can also switch into plan and back,
+with a `set_permission_mode` control request on stream-json stdin; the note is then appended ([13](13-permission-modes.md)).
 
 - Shared text: read-only rule, plan file path, "Explore the code before you plan", "Ask the user with AskUserQuestion…",
   what the plan holds. In the catalog: [plan-diskless].

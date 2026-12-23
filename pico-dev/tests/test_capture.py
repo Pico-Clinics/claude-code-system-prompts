@@ -12,7 +12,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -145,6 +148,16 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(env, {"PATH": "/bin", "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
                                "ANTHROPIC_API_KEY": "dummy"})
 
+    def test_project_mcp_servers_are_read_from_the_repo_root(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        with mock.patch.object(cap, "REPO_ROOT", tmp):
+            self.assertEqual(cap.project_mcp_servers(), [])
+            (tmp / ".mcp.json").write_text(json.dumps({"mcpServers": {"b": {}, "a": {}}}))
+            self.assertEqual(cap.project_mcp_servers(), ["a", "b"])
+            (tmp / ".mcp.json").write_text("not json")
+            self.assertEqual(cap.project_mcp_servers(), [])
+
     def test_scenario_names_are_unique(self) -> None:
         names = [s.name for s in cap.scenarios(Path("f"))]
         self.assertEqual(len(names), len(set(names)))
@@ -178,7 +191,7 @@ class SummarizeTests(unittest.TestCase):
 
     def test_writes_all_files_without_leaks(self) -> None:
         files = self.summarize()
-        self.assertEqual(set(files), {"matrix.md", "modes.md", "models.md", "system-prompt-print.md",
+        self.assertEqual(set(files), {"matrix.md", "modes.md", "models.md", "permission-modes.md", "system-prompt-print.md",
                                       "system-prompt-interactive.md",
                                       "context-print.md", "context-interactive.md", "tools-print.md",
                                       "tools-interactive.md"})
@@ -266,9 +279,100 @@ class ModelsTests(unittest.TestCase):
 
     def test_model_scenarios_pin_their_model(self) -> None:
         models = {s.name: s.model for s in cap.scenarios(Path("f")) if s.model}
-        self.assertEqual(len(models), 2 * len(cap.MODELS))
+        self.assertEqual(len([n for n in models if "-model-" in n]), 2 * len(cap.MODELS))
+        self.assertEqual(models["print-mode-bypass-opus-5-6"], "claude-opus-5-6")
         self.assertEqual(models["print-model-haiku-5-5"], "claude-haiku-5-5")
         self.assertEqual(models["interactive-model-fable-5-2"], "claude-fable-5-2")
+
+
+class PermissionModesTests(unittest.TestCase):
+    BYPASS = "While bypass permissions mode is active:\n\nYou can do much of your work through the Bash tool."
+    PLAN = "Plan mode is active. The user indicated that they do not want you to execute yet."
+
+    def post(self, stub: "cap._Stub", body: dict) -> tuple[int, str]:
+        req = urllib.request.Request(f"http://127.0.0.1:{stub.server_address[1]}/v1/messages",
+                                     data=json.dumps(body).encode(), method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, resp.read().decode()
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, err.read().decode()
+
+    def test_stub_answers_with_scripted_then_text_replies(self) -> None:
+        stub = cap._Stub()
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        self.addCleanup(stub.server_close)
+        self.addCleanup(stub.shutdown)  # cleanups run last-in first-out: shut down, then close
+        main = request() | {"stream": True}
+        self.assertEqual(self.post(stub, main)[0], 400)  # no replies set: the capture-only error
+        stub.replies = ["bash:sleep 1"]
+        status, text = self.post(stub, main)
+        self.assertEqual(status, 200)
+        self.assertIn('"name": "Bash"', text)
+        self.assertIn('"stop_reason": "tool_use"', text)
+        self.assertIn("sleep 1", text)
+        status, text = self.post(stub, main)
+        self.assertIn('"text": "ok"', text)
+        status, text = self.post(stub, {"model": "m", "max_tokens": 1, "messages": []})  # side call, no stream
+        self.assertEqual(json.loads(text)["content"], [{"type": "text", "text": "ok"}])
+
+    def test_reply_message_matches_the_events(self) -> None:
+        msg = cap.reply_message(cap.reply_events("claude-x", "bash:ls"))
+        self.assertEqual((msg["stop_reason"], msg["content"][0]["input"]["command"]), ("tool_use", "ls"))
+
+    def test_same_history_ignores_cache_markers_only(self) -> None:
+        before = [{"role": "user", "content": [{"type": "text", "text": "hi", "cache_control": {"type": "ephemeral"}}]}]
+        after = [{"role": "user", "content": "hi"}, {"role": "system", "content": self.PLAN}]
+        self.assertTrue(cap.same_history(before, after))
+        self.assertFalse(cap.same_history(before, [{"role": "user", "content": "edited"}]))
+
+    def runs(self) -> dict:
+        def req(turn: str = SYSTEM_TURN, *, model: str = "claude-opus-5-5", messages: list | None = None) -> "cap.Request":
+            body = request(system_turn=turn, model=model)
+            if messages is not None:
+                body["messages"] = messages
+            return cap.Request(body, {})
+        user = {"role": "user", "content": [{"type": "text", "text": "turn 1"}]}
+        return {
+            "print-default": [req()],
+            "print-model-opus-5-6": [req(model="claude-opus-5-6")],
+            "print-model-sonnet-5-6": [req(model="claude-sonnet-5-6")],
+            "print-mode-bypass": [req(SYSTEM_TURN + "\n\n" + self.BYPASS)],
+            "print-mode-bypass-opus-5-6": [req(SYSTEM_TURN + "\n\n" + self.BYPASS, model="claude-opus-5-6")],
+            "print-mode-bypass-sonnet-5-6": [req(model="claude-sonnet-5-6")],
+            "print-switch-between-turns": [
+                req(messages=[user]),
+                req(messages=[{"role": "user", "content": "turn 1"}, {"role": "assistant", "content": "ok"},
+                              {"role": "user", "content": "turn 2"}, {"role": "system", "content": self.PLAN}])],
+        }
+
+    def test_reports_notes_by_mode_and_model(self) -> None:
+        text = cap.render_permission_modes("9.9.9", self.runs(), {s.name: s for s in cap.scenarios(Path("f"))})
+        self.assertRegex(text, r"\| `bypassPermissions` \| [\d,]+ \(N1\) \| [\d,]+ \(N1\) \| none \|")
+        self.assertIn("Sent for `bypassPermissions` on `claude-opus-5-5`, `bypassPermissions` on `claude-opus-5-6`.", text)
+        self.assertIn("equal the same model's default capture in every cell above.", text)
+
+    def test_reports_a_tool_description_a_mode_changes(self) -> None:
+        runs = self.runs()
+        changed = runs["print-mode-bypass"][0].body
+        changed["tools"][0]["description"] = "Does a thing.\nIMPORTANT: avoid cat."
+        changed["tools"][1]["input_schema"] = {"type": "object", "properties": {"y": {"type": "integer"}}}
+        text = cap.render_permission_modes("9.9.9", runs, {s.name: s for s in cap.scenarios(Path("f"))})
+        self.assertIn("### Changes to `system[2]` or the tools", text)
+        self.assertIn("Sent for `bypassPermissions` on `claude-opus-5-5`:", text)
+        self.assertIn("`Tool0` description (+22 chars):\n+IMPORTANT: avoid cat.", text)
+        self.assertIn("`Tool1` schema changed", text)
+
+    def test_reports_what_a_switch_appends(self) -> None:
+        text = cap.render_permission_modes("9.9.9", self.runs(), {s.name: s for s in cap.scenarios(Path("f"))})
+        self.assertRegex(text, r"\| 2 \| yes \| yes \| yes \| assistant/text: ok; user/text: turn 2; "
+                               r"system/text: Plan mode is active\..* \(\d+ chars\) \|")
+        self.assertIn("| 1 | yes | yes | yes | user/text: turn 1 |", text)
+
+    def test_appended_merges_repeats(self) -> None:
+        msgs = [{"role": "system", "content": [{"type": "tool_addition"}, {"type": "tool_addition"}]}]
+        self.assertEqual(cap._appended(msgs), "system/tool_addition ×2")
 
 
 class SkillIntegrityTests(unittest.TestCase):

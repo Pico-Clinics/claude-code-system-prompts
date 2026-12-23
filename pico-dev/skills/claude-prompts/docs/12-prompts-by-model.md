@@ -36,6 +36,7 @@ that note exists only in interactive mode.
 | `output_config.effort` | Comes from settings, not the prompt. Here: Opus 5.5 `xhigh`, Opus 5.6 `high`, Sonnet 5.5 `xhigh` (this machine's `modelSettings.<id>.effortLevel`). Models with no entry (Sonnet 5.6, Haiku 5.5, Fable 5.2) got `medium`, even though top-level `effortLevel` is `high`. With no settings files, all six got `medium` and identical main prompts (one-off check with `--setting-sources "" --settings '{"autoMemoryEnabled": false}'`, not in evidence) |
 | `anthropic-beta` | Haiku 5.5 only: no `fallback-credit-2026-06-01` |
 | `thinking`, `max_tokens` | No: adaptive (`omitted` in `-p`, `updates` interactive), 128000 for all |
+| Permission-mode note, Bash description | Only when started in `bypassPermissions` or `auto`: Opus 5.5 and 5.6 get an extra "use Bash for small edits" paragraph, and the Bash bullet against `cat`/`sed` is dropped ([13](13-permission-modes.md)) |
 | Identity line, tool definitions, skills, agent types, MCP, CLAUDE.md, user context | No: byte-identical |
 
 The `code-review` skill description names models ("On Fable and on Opus 5.5 or later, … nits and bugs that predate the

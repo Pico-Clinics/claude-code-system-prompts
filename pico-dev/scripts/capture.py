@@ -23,6 +23,7 @@ import difflib
 import http.server
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -48,6 +49,17 @@ TRIM = ["--tools", "Bash,Read,Edit", "--strict-mcp-config", "--disable-slash-com
 KEPT_HEADERS = ("anthropic-beta", "anthropic-version", "user-agent", "x-app")
 # Compared against the baseline model (`run --model`, default claude-opus-5-5) in models.md.
 MODELS = ("claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2")
+# Permission modes (`--permission-mode` choices) and the scenario-name slug of each. permission-modes.md compares the
+# start-up note of every mode on the baseline model, and of NOTE_MODES on every model.
+MODES = {"manual": "manual", "acceptEdits": "accept-edits", "dontAsk": "dont-ask", "plan": "plan",
+         "bypassPermissions": "bypass", "auto": "auto"}
+NOTE_MODES = ("plan", "bypassPermissions", "auto")
+# Stream-json steps: say = send a user message and wait for its result; send = send without waiting; tool_call = wait
+# until the model's reply calls a tool; mode = set_permission_mode control request; result = wait for a result.
+SWITCH_BETWEEN = (("say", "turn 1"), ("mode", "plan"), ("say", "turn 2"), ("say", "turn 3"),
+                  ("mode", "bypassPermissions"), ("say", "turn 4"))
+SWITCH_MID_TURN = (("send", "turn 1"), ("tool_call", ""), ("mode", "plan"), ("result", ""), ("say", "turn 2"))
+SWITCH_INTO_BYPASS = (("say", "turn 1"), ("mode", "bypassPermissions"), ("say", "turn 2"))
 CATALOG = REPO_ROOT / "system-prompts"
 
 
@@ -62,6 +74,8 @@ class Scenario:
     env: tuple[tuple[str, str], ...] = ()
     stdin: str = ""  # print mode only: sent on stdin instead of the positional prompt
     model: str = ""  # overrides `run --model` for this scenario
+    steps: tuple[tuple[str, str], ...] = ()  # print mode only: a stream-json session driven step by step (see SWITCH_*)
+    replies: tuple[str, ...] = ()  # with steps: the stub's replies to the main requests, in order ("bash:<cmd>"); then text
 
 
 def scenarios(prompt_file: Path) -> list[Scenario]:
@@ -96,6 +110,19 @@ def scenarios(prompt_file: Path) -> list[Scenario]:
     ]
     out += [Scenario(f"{mode}-model-{m.removeprefix('claude-')}", mode, (), f"Default prompt on `{m}`", model=m)
             for mode in ("print", "interactive") for m in MODELS]
+    out += [Scenario(f"print-mode-{slug}", "print", ("--permission-mode", m), f"Starts in `{m}`")
+            for m, slug in MODES.items() if m != "plan"]  # plan: print-plan-mode
+    out += [Scenario(f"print-mode-{MODES[m]}-{model.removeprefix('claude-')}", "print", ("--permission-mode", m),
+                     f"Starts in `{m}` on `{model}`", model=model) for model in MODELS for m in NOTE_MODES]
+    bypass = ("--permission-mode", "bypassPermissions")
+    out += [Scenario("print-switch-between-turns", "print", bypass,
+                     "bypass → plan → bypass between turns (stream-json, stub replies)", steps=SWITCH_BETWEEN),
+            Scenario("print-switch-mid-turn", "print", bypass,
+                     "Switch to plan while a tool runs (stream-json, the stub replies with a Bash call)",
+                     steps=SWITCH_MID_TURN, replies=("bash:sleep 8",)),
+            Scenario("print-switch-into-bypass", "print", ("--permission-mode", "manual"),
+                     "manual → bypass between turns: are the tools rebuilt? (stream-json, stub replies)",
+                     steps=SWITCH_INTO_BYPASS)]
     return out
 
 
@@ -119,10 +146,26 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self) -> None:  # noqa: N802 (http.server naming)
-        body = self.rfile.read(int(self.headers.get("content-length", 0) or 0))
-        cast(_Stub, self.server).save(self.path, body, {k: self.headers[k] for k in KEPT_HEADERS if k in self.headers})
-        self._reply(400, {"type": "error", "error": {"type": "invalid_request_error",
-                                                       "message": "captured by pico-dev stub"}})
+        raw = self.rfile.read(int(self.headers.get("content-length", 0) or 0))
+        stub = cast(_Stub, self.server)
+        stub.save(self.path, raw, {k: self.headers[k] for k in KEPT_HEADERS if k in self.headers})
+        reply = stub.next_reply(raw) if self.path.split("?")[0].endswith("/v1/messages") else None
+        if reply is None:
+            self._reply(400, {"type": "error", "error": {"type": "invalid_request_error",
+                                                           "message": "captured by pico-dev stub"}})
+            return
+        body = json.loads(raw or b"{}")
+        events = reply_events(str(body.get("model", "")), reply)
+        if not body.get("stream"):
+            self._reply(200, reply_message(events))
+            return
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("connection", "close")
+        self.end_headers()
+        for name, data in events:
+            self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+        self.close_connection = True
 
     def do_GET(self) -> None:  # noqa: N802
         self._reply(404, {"type": "error", "error": {"type": "not_found_error", "message": "stub"}})
@@ -138,6 +181,19 @@ class _Stub(http.server.ThreadingHTTPServer):
         self.count = 0
         self.last = 0.0
         self.lock = threading.Lock()
+        self.replies: list[str] | None = None  # None: answer HTTP 400 (no reply); a list: reply, scripted first
+
+    def next_reply(self, raw: bytes) -> str | None:
+        """The reply to send, or None for an error: the next scripted one for a main request, else plain text."""
+        with self.lock:
+            if self.replies is None:
+                return None
+            try:
+                body = json.loads(raw or b"{}")
+            except ValueError:
+                return "text"
+            main = bool(body.get("tools")) and isinstance(body.get("system"), list) and len(body["system"]) >= 3
+            return self.replies.pop(0) if main and self.replies else "text"
 
     def save(self, path: str, body: bytes, headers: dict[str, str]) -> None:
         with self.lock:
@@ -148,6 +204,38 @@ class _Stub(http.server.ThreadingHTTPServer):
             (self.sink / f"{stem}.headers.json").write_text(json.dumps(headers, indent=1))
             self.count += 1
             self.last = time.monotonic()
+
+
+def reply_events(model: str, reply: str) -> list[tuple[str, dict]]:
+    """Server-sent events of a minimal reply: the text "ok", or ("bash:<command>") one Bash tool call."""
+    usage = {"input_tokens": 10, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+    message = {"id": f"msg_stub{time.monotonic_ns()}", "type": "message", "role": "assistant", "model": model,
+               "content": [], "stop_reason": None, "stop_sequence": None, "usage": usage}
+    if reply.startswith("bash:"):
+        block = {"type": "tool_use", "id": f"toolu_stub{time.monotonic_ns()}", "name": "Bash", "input": {}}
+        args = json.dumps({"command": reply[5:], "description": "Wait"})
+        delta, stop = {"type": "input_json_delta", "partial_json": args}, "tool_use"
+    else:
+        block, delta, stop = {"type": "text", "text": ""}, {"type": "text_delta", "text": "ok"}, "end_turn"
+    return [("message_start", {"type": "message_start", "message": message}),
+            ("content_block_start", {"type": "content_block_start", "index": 0, "content_block": block}),
+            ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": delta}),
+            ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            ("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+                               "usage": {"output_tokens": 1}}),
+            ("message_stop", {"type": "message_stop"})]
+
+
+def reply_message(events: list[tuple[str, dict]]) -> dict:
+    """The same reply as one JSON message, for a request that doesn't stream."""
+    message = dict(events[0][1]["message"])
+    block = dict(events[1][1]["content_block"])
+    delta = events[2][1]["delta"]
+    if block["type"] == "text":
+        block["text"] = delta["text"]
+    else:
+        block["input"] = json.loads(delta["partial_json"])
+    return message | {"content": [block], "stop_reason": events[4][1]["delta"]["stop_reason"]}
 
 
 # --------------------------------------------------------------------------- run
@@ -182,6 +270,15 @@ def trash_session(session_id: str) -> list[str]:
     return moved
 
 
+def project_mcp_servers() -> list[str]:
+    """Servers a repo-root .mcp.json defines. Captures leave them out: interactive mode would stop at its approval
+    dialog, -p loads them unasked, and they are local tooling, not Claude Code's defaults."""
+    try:
+        return sorted(json.loads((REPO_ROOT / ".mcp.json").read_text()).get("mcpServers") or {})
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
 def run_one(stub: _Stub, sc: Scenario, model: str, sink: Path, timeout: int) -> str:
     to_trash(sink)
     sink.mkdir(parents=True)
@@ -189,9 +286,21 @@ def run_one(stub: _Stub, sc: Scenario, model: str, sink: Path, timeout: int) -> 
         stub.sink, stub.count, stub.last = sink, 0, 0.0
     env = clean_env(sc, f"http://127.0.0.1:{stub.server_address[1]}")
     model = sc.model or model
-    cmd = ["claude", "hi", "--model", model, *sc.args]
-    if sc.mode == "print":
-        cmd = ["claude", "-p", *([] if sc.stdin else ["hi"]), "--model", model, "--no-session-persistence", *sc.args]
+    servers = project_mcp_servers()  # per-run flag settings: nothing is saved to the user's settings
+    model_args = ["--model", model] + (["--settings", json.dumps({"disabledMcpjsonServers": servers})] if servers else [])
+    cmd = ["claude", "hi", *model_args, *sc.args]
+    if sc.steps:
+        cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+               *model_args, "--no-session-persistence", *sc.args]
+        with stub.lock:
+            stub.replies = list(sc.replies)
+        try:
+            log = drive_steps(cmd, env, sc.steps, timeout)
+        finally:
+            with stub.lock:
+                stub.replies = None
+    elif sc.mode == "print":
+        cmd = ["claude", "-p", *([] if sc.stdin else ["hi"]), *model_args, "--no-session-persistence", *sc.args]
         stdin: dict = {"input": sc.stdin} if sc.stdin else {"stdin": subprocess.DEVNULL}
         try:
             res = subprocess.run(cmd, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=timeout,
@@ -229,8 +338,65 @@ def run_one(stub: _Stub, sc: Scenario, model: str, sink: Path, timeout: int) -> 
     return f"{sc.name}: {n} request(s)"
 
 
+def drive_steps(cmd: list[str], env: dict[str, str], steps: tuple[tuple[str, str], ...], timeout: int) -> str:
+    """Runs a stream-json `claude -p` session through its steps (see SWITCH_BETWEEN); returns a log of what came back."""
+    proc = subprocess.Popen(cmd, cwd=REPO_ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True)
+    assert proc.stdin is not None and proc.stdout is not None
+    lines: queue.Queue[str] = queue.Queue()
+    out = proc.stdout
+    threading.Thread(target=lambda: [lines.put(line) for line in out], daemon=True).start()
+
+    def send(obj: dict) -> None:
+        assert proc.stdin is not None
+        proc.stdin.write(json.dumps(obj) + "\n")
+        proc.stdin.flush()
+
+    def wait(kind: str) -> dict | None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                event = json.loads(lines.get(timeout=1))
+            except (queue.Empty, ValueError):
+                continue
+            calls = event.get("type") == "assistant" and any(
+                b.get("type") == "tool_use" for b in (event.get("message") or {}).get("content") or [])
+            if event.get("type") == kind or (kind == "tool_call" and calls):
+                return event
+        return None
+
+    log = []
+    for i, (kind, value) in enumerate(steps):
+        if kind in ("say", "send"):
+            send({"type": "user", "message": {"role": "user", "content": value}})
+            if kind == "say":
+                log.append(f"say {value!r}: {'result' if wait('result') else 'no result'}")
+        elif kind == "mode":
+            send({"type": "control_request", "request_id": f"mode_{i}",
+                  "request": {"subtype": "set_permission_mode", "mode": value}})
+            answer = ((wait("control_response") or {}).get("response") or {})
+            log.append(f"mode {value}: {answer.get('subtype', 'no answer')} {json.dumps(answer.get('response'))}")
+        elif kind == "tool_call":
+            log.append(f"tool call: {'seen' if wait('tool_call') else 'none'}")
+            time.sleep(2)  # let the tool start before the next step
+        elif kind == "result":
+            log.append(f"result: {'yes' if wait('result') else 'none'}")
+    proc.stdin.close()
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    return f"stream-json steps, exit {proc.returncode}\n" + "\n".join(log)
+
+
+def tree_state() -> str:
+    """`git status --porcelain`: the git status block in `user-context` is built from the same state."""
+    return subprocess.run(["git", "status", "--porcelain"], cwd=REPO_ROOT, capture_output=True, text=True).stdout
+
+
 def cmd_run(ns: argparse.Namespace) -> int:
     version = cc_version()
+    tree = tree_state()
     root = CAPTURES / version
     root.mkdir(parents=True, exist_ok=True)
     prompt_file = root / "system-prompt-file.md"
@@ -255,6 +421,10 @@ def cmd_run(ns: argparse.Namespace) -> int:
     finally:
         stub.shutdown()
     (root / "meta.json").write_text(json.dumps({"version": version, "model": ns.model}, indent=1))
+    if tree_state() != tree:
+        print("warning: the working tree changed during the run, so `user-context` (git status) differs between "
+              "scenarios. Re-run without editing files.", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -523,7 +693,8 @@ def render_diffs(mode: str, base: Request, runs: dict[str, list[Request]]) -> li
            f"Unified diffs against `{mode}-default` (identity block and main prompt). Scenarios that replace the "
            "prompt are left out; see the matrix for them.", ""]
     other = "print" if mode == "interactive" else None
-    names = [n for n in runs if n.startswith(f"{mode}-") and n != f"{mode}-default" and "-model-" not in n]
+    names = [n for n in runs if n.startswith(f"{mode}-") and n != f"{mode}-default"
+             and not any(x in n for x in ("-model-", "-mode-", "-switch-"))]  # in models.md / permission-modes.md
     if other and f"{other}-default" in runs:
         names.insert(0, f"{other}-default")
     for name in names:
@@ -904,6 +1075,146 @@ def render_models(version: str, runs: dict[str, list[Request]]) -> str:
     return "\n".join(out)
 
 
+# --------------------------------------------------------------------------- permission modes
+
+def mode_run_name(mode: str, model_short: str = "") -> str:
+    """Scenario name of a start-up mode capture: the baseline model's, or another model's."""
+    if not model_short:
+        return "print-plan-mode" if mode == "plan" else f"print-mode-{MODES[mode]}"
+    return f"print-mode-{MODES[mode]}-{model_short}"
+
+
+def mode_note(r: Request) -> str:
+    return "\n\n".join(p.text for p in r.parts("plan-mode") + r.parts("permission-mode"))
+
+
+def main_requests(reqs: list[Request]) -> list[Request]:
+    """Requests that carry the whole system prompt and the tools: side calls (titles, probes) left out."""
+    return [r for r in reqs if r.tools and len(r.system) >= 3]
+
+
+def _as_blocks(message: dict) -> list[dict]:
+    content = message.get("content")
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else list(content or [])
+    return [{k: v for k, v in b.items() if k != "cache_control"} for b in blocks]
+
+
+def same_history(before: list[dict], after: list[dict]) -> bool:
+    """Whether `after` starts with `before`, ignoring cache_control markers and string-vs-list content (no text)."""
+    return len(after) >= len(before) and all(
+        x.get("role") == y.get("role") and _as_blocks(x) == _as_blocks(y) for x, y in zip(before, after))
+
+
+def _appended(messages: list[dict]) -> str:
+    out: list[str] = []
+    for m in messages:
+        for b in _as_blocks(m):
+            kind = b.get("type", "?")
+            text = b.get("text") if kind == "text" else b.get("name") if kind == "tool_use" else (
+                json.dumps(b.get("content"))[:40] if kind == "tool_result" else "")
+            opening = redact(_norm(str(text or "")))
+            opening = (opening[:60] + "…" if len(opening) > 60 else opening).replace("|", "\\|")
+            size = f" ({chars(len(redact(b.get('text', ''))))} chars)" if m.get("role") == "system" and kind == "text" else ""
+            out.append(f"{m.get('role')}/{kind}" + (f": {opening}" if opening else "") + size)
+    merged: list[str] = []  # "x; x; x" → "x ×3"
+    for item in out:
+        if merged and merged[-1].split(" ×")[0] == item:
+            head, _, n = merged[-1].partition(" ×")
+            merged[-1] = f"{head} ×{int(n or 1) + 1}"
+        else:
+            merged.append(item)
+    return "; ".join(merged) or "—"
+
+
+def prompt_changes(base: Request, r: Request) -> str:
+    """How `r` differs from `base` in system[2] and the tool definitions: changed lines, redacted. Empty: no change."""
+    out = []
+    pairs = [("`system[2]`", base.main_prompt, r.main_prompt)]
+    tools_a, tools_b = {t.get("name"): t for t in base.tools}, {t.get("name"): t for t in r.tools}
+    out += [f"tool `{n}` added" for n in tools_b if n not in tools_a]
+    out += [f"tool `{n}` removed" for n in tools_a if n not in tools_b]
+    for n in (n for n in tools_a if n in tools_b and tools_a[n] != tools_b[n]):
+        pairs.append((f"`{n}` description", str(tools_a[n].get("description", "")), str(tools_b[n].get("description", ""))))
+        if tools_a[n].get("input_schema") != tools_b[n].get("input_schema"):
+            out.append(f"`{n}` schema changed")
+    for label, a, b in pairs:
+        lines = [x for x in difflib.unified_diff(a.splitlines(), b.splitlines(), lineterm="", n=0)
+                 if x[:1] in "+-" and not x.startswith(("---", "+++"))]
+        if lines:
+            out.append(f"{label} ({len(b) - len(a):+,} chars):\n" + "\n".join(redact(x) for x in lines))
+    return "\n".join(out)
+
+
+def render_permission_modes(version: str, runs: dict[str, list[Request]], scs: dict[str, Scenario]) -> str:
+    out = [f"# Permission modes — Claude Code {version}", "",
+           "Generated from the `print-mode-*`, `print-plan-mode` and `print-switch-*` scenarios, redacted. The mode "
+           "note is the part of the system turn that starts \"Plan mode is active\" or \"While … mode is active\".", ""]
+    base = main_request(runs.get("print-default", []))
+    base_model = str(base.body.get("model", "baseline")) if base else "baseline"
+    models = [("", base_model, base)] + [
+        (m.removeprefix("claude-"), m, main_request(runs.get(f"print-model-{m.removeprefix('claude-')}", [])))
+        for m in MODELS]
+    notes: dict[str, int] = {}
+    where: dict[str, list[str]] = {}
+    changes: dict[str, list[str]] = {}  # change text → the cells with it
+    out += ["## Start-up note by mode (`--permission-mode`)", "",
+            "Characters of the mode note; N1… name its text, below. — = not captured.", "",
+            "| Mode | " + " | ".join(f"`{m.removeprefix('claude-')}`" for _, m, _ in models) + " |",
+            "|---|" + "---|" * len(models)]
+    for mode in MODES:
+        cells = []
+        for short, model, default in models:
+            r = main_request(runs.get(mode_run_name(mode, short), []))
+            if r is None:
+                cells.append("—")
+                continue
+            change = prompt_changes(default, r) if default is not None else ""
+            if change:
+                changes.setdefault(change, []).append(f"`{mode}` on `{model}`")
+            note = mode_note(r)
+            if not note:
+                cells.append("none")
+                continue
+            key = redact(note)
+            notes.setdefault(key, len(notes) + 1)
+            where.setdefault(key, []).append(f"`{mode}` on `{model}`")
+            cells.append(f"{chars(len(key))} (N{notes[key]})")
+        out.append(f"| `{mode}` | " + " | ".join(cells) + " |")
+    out += [""]
+    if not changes:
+        out += ["`system[2]` and the tool definitions equal the same model's default capture in every cell above.", ""]
+    else:
+        out += ["### Changes to `system[2]` or the tools", "",
+                "Against the same model's default capture (`manual`); every other cell above has none.", ""]
+        for change, cells in changes.items():
+            out += [f"Sent for {', '.join(cells)}:", "", fence(change), ""]
+    for key, n in notes.items():
+        out += [f"### N{n} — {chars(len(key))} chars", "", f"Sent for {', '.join(where[key])}.", "", fence(key), ""]
+    out += ["## Switching mode in a running `-p` session", "",
+            "`--input-format stream-json`; the mode changes through a `set_permission_mode` control request on stdin. "
+            "The stub answers each request (text, or the Bash call the scenario scripts), so the session reaches later "
+            "turns. \"History kept\" ignores `cache_control` markers and string-vs-list content, which carry no text.",
+            ""]
+    for name in ("print-switch-between-turns", "print-switch-mid-turn", "print-switch-into-bypass"):
+        reqs = main_requests(runs.get(name, []))
+        sc = scs.get(name)
+        if not reqs or sc is None:
+            continue
+        steps = " → ".join(f"{k} {v!r}" if v else k for k, v in sc.steps)
+        out += [f"### `{name}` — {sc.note}", "", f"Steps: {steps}.", "",
+                "| Request | History kept | `system[]` same | Tools same | Appended |", "|---|---|---|---|---|"]
+        prev: list[dict] = []
+        for i, r in enumerate(reqs, 1):
+            msgs = r.body.get("messages", [])
+            kept = same_history(prev, msgs)
+            new = msgs[len(prev):] if kept else msgs
+            out.append(f"| {i} | {'yes' if kept else '**no**'} | {'yes' if r.system == reqs[0].system else '**no**'} "
+                       f"| {'yes' if r.tools == reqs[0].tools else '**no**'} | {_appended(new)} |")
+            prev = msgs
+        out.append("")
+    return "\n".join(out)
+
+
 def cmd_summarize(ns: argparse.Namespace) -> int:
     version = ns.version or cc_version()
     root = CAPTURES / version
@@ -917,7 +1228,8 @@ def cmd_summarize(ns: argparse.Namespace) -> int:
     dest.mkdir(parents=True, exist_ok=True)
     files = {"matrix.md": render_matrix(version, meta.get("model", "?"), runs, scs),
              "modes.md": render_modes(version, runs),
-             "models.md": render_models(version, runs)}
+             "models.md": render_models(version, runs),
+             "permission-modes.md": render_permission_modes(version, runs, scs)}
     for mode in ("print", "interactive"):
         files[f"system-prompt-{mode}.md"] = render_system(version, mode, runs)
         files[f"context-{mode}.md"] = render_context(version, mode, runs)

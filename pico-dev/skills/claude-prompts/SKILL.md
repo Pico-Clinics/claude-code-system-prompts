@@ -32,6 +32,10 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
     Sonnet 5.6 lose the "confirm first" sentence and gain image/video rules. Haiku 5.5 gets "finish the request"
     guidance. Fable 5.2 gets its identity, "Finishing work" and memory-notes sections. Tools and context don't change.
     There is no Haiku 5.6. The catalog has most of this text but not which model gets it.
+13. **Permission modes** never change `system[2]`. The start-up mode adds a note to the system turn (plan 2k). On
+    Opus 5.5 / 5.6 only, bypass and auto also add a "use Bash" paragraph and drop a Bash-tool bullet. Mid-session
+    (stream-json `set_permission_mode`, even mid-turn), nothing is re-sent: entering or leaving plan **appends** a note,
+    and switching into bypass appends nothing.
 
 ## Where to look
 
@@ -49,7 +53,8 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 | How to re-capture after a Claude Code update | [docs/10-capture-method.md](docs/10-capture-method.md) |
 | What differs in `-p` (headless/SDK) vs interactive? AskUserQuestion, plan mode, background runs | [docs/11-print-vs-interactive.md](docs/11-print-vs-interactive.md) |
 | Is the prompt different for Opus 5.5 / 5.6, Sonnet, Haiku, Fable? Effort per model? | [docs/12-prompts-by-model.md](docs/12-prompts-by-model.md) |
-| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), [modes.md](evidence/2.1.357/modes.md), [models.md](evidence/2.1.357/models.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
+| What does each permission mode add? What happens when the mode changes mid-session, or a message arrives mid-run? | [docs/13-permission-modes.md](docs/13-permission-modes.md) |
+| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), [modes.md](evidence/2.1.357/modes.md), [models.md](evidence/2.1.357/models.md), [permission-modes.md](evidence/2.1.357/permission-modes.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
 
 ## Rules when answering from this skill
 

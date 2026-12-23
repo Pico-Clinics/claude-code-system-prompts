@@ -16,7 +16,7 @@ Everything below survives `--system-prompt`. It travels in `messages[]`: a mid-c
 | `agent-parallel-note` | 133 | "When you launch multiple agents for independent work, send them in a single message" | no Agent tool | live only |
 | `mcp-instructions` | 3,800 / — | "# MCP Server Instructions": each server's own instructions | `--strict-mcp-config`; excluding `user` from `--setting-sources` | live only (server-authored text) |
 | `skills` | 19,099 / 20,243 | "The following skills are available for use with the Skill tool": name + description per skill (bundled, user, project, plugin, MCP-served) | `--disable-slash-commands`; no Skill tool | live only |
-| `permission-mode` | — / 919 when present | "While auto mode is active: …" / "While bypass permissions mode is active: …" | depends on the session's permission mode | live only |
+| `permission-mode` | `-p` 139–592 / interactive up to 919 | "While auto mode is active: …" / "While bypass permissions mode is active: …" (plan mode has its own `plan-mode` part) | the session's permission mode; on Opus 5.5 and 5.6 bypass and auto add a Bash paragraph ([13](13-permission-modes.md)) | live only |
 | `date` | 27 | "Today's date is YYYY-MM-DD." | `--bare` | live only |
 
 The **skills list is the largest single part**: about 4.8k tokens, more than three times the whole system prompt.
@@ -46,7 +46,8 @@ The docs leave the CLI behaviour for `user` and `""` unstated ([memory][memory-d
 - **Your settings change the prompt.** Excluding `user` settings re-enabled auto-memory here (`autoMemoryEnabled: false`
   lives in user settings) and added a 2.7k-char `# Memory` section to `system[2]` ([02](02-system-prompt.md)).
 - **Permission mode adds text.** Without the user's `defaultMode`, the interactive session ran in auto mode and got a
-  919-char "While auto mode is active" note.
+  919-char "While auto mode is active" note. Every mode's note, and what a switch mid-session adds:
+  [13](13-permission-modes.md).
 - **The parent environment leaks in.** A `claude` started from inside another Claude Code session inherits variables
   like `CLAUDE_EFFORT` and `CLAUDECODE`, which change effort and other behaviour. The capture script strips them
   ([10](10-capture-method.md)).
