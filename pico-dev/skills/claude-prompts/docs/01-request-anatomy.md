@@ -7,7 +7,7 @@ What Claude Code 2.1.357 sends to the Messages API for the prompt `hi`, captured
 
 ```
 POST /v1/messages
-├─ system[0]   billing header            74 chars    not cached
+├─ system[0]   billing header            74 (-p) / 70   not cached
 ├─ system[1]   identity line             57–94       cache 1h
 ├─ system[2]   MAIN SYSTEM PROMPT        ~5k         cache 1h   ← the only part --system-prompt replaces
 ├─ tools[]     tool definitions          ~30k        (descriptions + JSON schemas)
@@ -15,7 +15,8 @@ POST /v1/messages
    ├─ user     <system-reminder> CLAUDE.md, user context (email, git status), attribution   ~5k
    │           "hi"
    └─ system   mid-conversation system turn: environment, model, deferred tools,
-               agent types, MCP instructions, skills list, date, permission-mode note  ~33k
+               agent types, MCP instructions, skills list, date  ~33k
+               (+ a mode note in plan, auto and, on Opus 5.5 / 5.6, bypass)
                + tool_addition blocks (MCP tools added after start)
 ```
 
@@ -62,8 +63,8 @@ Details per part: [02 system prompt](02-system-prompt.md), [03 tools](03-tools.m
 | Field | Value | Notes |
 |---|---|---|
 | `max_tokens` | 128000 | |
-| `thinking` | `{"type": "adaptive", "display": "omitted"}` (`-p`) / `"updates"` (interactive) | |
-| `output_config.effort` | `xhigh` | This machine's `modelSettings.claude-opus-5-5.effortLevel`. Models with no entry got `medium`, and so did every model with no settings files. A parent session's `CLAUDE_EFFORT` overrides it ([12](12-prompts-by-model.md)) |
+| `thinking` | `{"type": "adaptive", "display": "omitted"}` (`-p`) / `"updates"` (interactive, and `-p --input-format stream-json`) | `updates` comes with the `thinking-display-updates-2026-08-18` beta |
+| `output_config.effort` | `xhigh` | This machine's `modelSettings.claude-opus-5-5.effortLevel`. Models without an `effortLevel` there got `medium` ([12](12-prompts-by-model.md)), and so did Opus 5.5 with no settings files. A parent session's `CLAUDE_EFFORT` overrides it ([10](10-capture-method.md)) |
 | `context_management` | `clear_thinking_20251015`, `keep: all` | |
 | `stream` | `true` | |
 | `metadata.user_id` | JSON string: device id, account uuid, session id, entrypoint | Redacted in evidence |
@@ -71,11 +72,13 @@ Details per part: [02 system prompt](02-system-prompt.md), [03 tools](03-tools.m
 
 ## Retries and the flattened fallback
 
-In `-p` mode, when the API answers 400, Claude Code retries the same request twice (interactive runs retried more
-times). It then sends a **flattened** request: no system
-turn, everything moved into `<system-reminder>` blocks, **all 38 tools declared in full** (nothing deferred), and a
-reminder saying `ToolSearch is no longer available`. A capture of a failed run therefore shows the fallback last. Use
-the first request.
+When the API answers 400, Claude Code retries the same request twice, then sends one **flattened** request, in both
+modes: `print-default` made 4 requests, `interactive-default` 5 (a quota probe first). The flattened request has no
+system turn, moves everything into `<system-reminder>` blocks, declares **every tool in full** (nothing deferred: 38 in
+`-p`, 29 interactive, where no MCP tools had connected) and adds a reminder saying `ToolSearch is no longer
+available`. The plan and auto scenarios (`interactive-trimmed` too, which ran in auto) tried 8 times and then sent 2
+flattened requests: 10 requests in `-p`, 11 interactive. A capture of a failed run therefore shows the fallback last.
+Use the first request.
 
 ## Prompt caching consequences
 

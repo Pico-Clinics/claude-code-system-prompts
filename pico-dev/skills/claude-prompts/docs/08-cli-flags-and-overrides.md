@@ -20,8 +20,9 @@ before the user's text: system blocks + tool definitions + system turn + reminde
 | `-p --bare` | 207 | 3,298 | 0 | 0 | 3,505 (~0.9k tok) |
 
 Trimmed = `--system-prompt X --tools "Bash,Read,Edit" --strict-mcp-config --disable-slash-commands --setting-sources ""`.
-Reminders include the git status, so they grow and shrink with the working tree (4,972 here, captured on a
-clean tree). On models other than Opus 5.5 the System column changes ([12](12-prompts-by-model.md)).
+Reminders include the git status, so they grow and shrink with the working tree (4,972 here, captured with no
+tracked changes and one untracked file). On models other than Opus 5.5 the System column changes
+([12](12-prompts-by-model.md)).
 
 ## Flag by flag
 
@@ -30,17 +31,17 @@ clean tree). On models other than Opus 5.5 the System column changes ([12](12-pr
 | `--system-prompt TEXT` / `--system-prompt-file F` | `system[2]` = your text. Identity line, tools, system turn and CLAUDE.md unchanged. Git status dropped **in `-p` only**; interactive kept it | "Replacing drops all of the default prompt, including tool guidance and safety instructions" ([cli-sp]); headless runs start without the git status snapshot ([headless]) |
 | `--append-system-prompt TEXT` | Appended to `system[2]` after a blank line. In `-p` the identity line becomes "…official CLI for Claude, running within the Claude Agent SDK." | Works in both modes; can be combined with `--system-prompt` ([cli-sp]) |
 | `--system-prompt X --append-system-prompt Y` | `system[2]` = `X\n\nY` | "pass `--append-system-prompt` … together with `--system-prompt`" ([cli-sp]) |
-| `--tools "Bash,Read,Edit"` | Only those built-ins. Without ToolSearch nothing is deferred, so all MCP tools load in full. Agent list, skills list and skill bullet gone | Built-in tool availability; doesn't affect MCP tools ([cli-ref]) |
-| `--strict-mcp-config` | MCP tools and MCP instructions gone; main prompt unchanged | Skip MCP servers from config files and plugins ([cli-ref]) |
+| `--tools "Bash,Read,Edit"` | `-p`: only those built-ins. Interactive (`interactive-trimmed`) also kept `EndConversation` up front. Without ToolSearch nothing is deferred, so all MCP tools load in full. Agent list, skills list and skill bullet gone | Built-in tool availability; doesn't affect MCP tools ([cli-ref]) |
+| `--strict-mcp-config` | MCP tools (the claude.ai connector tools too) and MCP instructions gone; main prompt unchanged | Skip MCP servers from config files and plugins ([cli-ref]) |
 | `--disable-slash-commands` | Skills list (19k chars), `Skill` tool and skill bullet gone | "Disable all skills and commands" ([cli-ref]) |
 | `--setting-sources user` | Project CLAUDE.md, project and local settings gone. Here the plugin enabled in `.claude/settings.local.json` left, and with it 6.6k chars of agent descriptions (agent list 8,088 → 1,501) | Comma list of `user`, `project`, `local` ([cli-ref]) |
-| `--setting-sources project` or `""` | User settings gone, so auto-memory **turns on** (+2.7k `# Memory` section), user-scope MCP servers go, `defaultMode` falls back. CLAUDE.md as in [04](04-context-and-reminders.md) | CLAUDE.md effect not documented for the CLI ([memory-doc]) |
+| `--setting-sources project` or `""` | User settings gone, so auto-memory **turns on** (+2.7k `# Memory` section), user-scope MCP servers go, `defaultMode` falls back. The `Workflow` tool appears up front, the skills list shrinks from 19,099 to 8,046 chars, and effort drops to `medium`. CLAUDE.md as in [04](04-context-and-reminders.md) | CLAUDE.md effect not documented for the CLI ([memory-doc]) |
 | `--exclude-dynamic-system-prompt-sections` | Fast mode line and skill bullet **removed** from `system[2]` (−345 chars); not found elsewhere in the request | "Move per-user context, such as the auto memory location, … into the first user message"; ignored with `--system-prompt` ([cli-ref]) |
 | `--bare` | `system[2]` = `CWD: …\nDate: …`; 3 tools with one-line descriptions; no system turn, no reminders, no CLAUDE.md. Needs `ANTHROPIC_API_KEY` | Skips hooks, skills, commands, subagents, MCP, auto memory, CLAUDE.md; API key only ([cli-ref], [headless]) |
 | `--permission-mode plan` | Adds a plan-mode note to the system turn; tools and `system[2]` unchanged. In `-p` the note still says "Ask the user with AskUserQuestion" though that tool is absent ([11](11-print-vs-interactive.md)) | Permission mode choices include `plan` (`claude --help`) |
-| `--permission-mode bypassPermissions` / `auto` / others | `bypassPermissions` and `auto` add a short note (Opus 5.5 / 5.6: plus a Bash paragraph, and the Bash tool loses its "avoid `cat`/`sed`" bullet); `manual`, `acceptEdits`, `dontAsk` add nothing. A running stream-json session can switch with `set_permission_mode`: plan notes are appended, nothing else changes ([13](13-permission-modes.md)) | `--permission-mode` choices (`claude --help`) |
+| `--permission-mode bypassPermissions` / `auto` / others | `auto` adds a 139-char note on every model (592 on Opus 5.5 / 5.6, with a "use Bash" paragraph). `bypassPermissions` adds that paragraph as its whole note (493) on Opus 5.5 / 5.6 only, nothing on the others. On Opus 5.5 / 5.6 both also drop the Bash tool's "avoid `cat`/`sed`" bullet. `manual`, `acceptEdits`, `dontAsk` added nothing (captured on Opus 5.5 only). A running stream-json session can switch with `set_permission_mode`: plan notes are appended; a switch into bypass needs `--allow-dangerously-skip-permissions` and appends the bypass note, with the tools unchanged ([13](13-permission-modes.md)) | `--permission-mode` choices (`claude --help`) |
 | `--permission-prompts none` (`-p`) | Identical request: it changes who answers permission prompts, not the prompt | `claude --help` |
-| `-p --input-format stream-json` | Same as plain `-p`, except Bash's default background timeout is 30 min (not 10) | [headless] |
+| `-p --input-format stream-json` | Same prompt and context as plain `-p`, except: Bash's default background timeout is 30 min (not 10), and `thinking.display` is `updates` (not `omitted`) with the `thinking-display-updates-2026-08-18` beta | [headless] |
 | `--agents JSON` | Adds custom subagents (not captured) | [subagents-doc] |
 
 The **identity line** (`system[1]`) cannot be removed by any flag ([01](01-request-anatomy.md)).
@@ -49,11 +50,13 @@ The **identity line** (`system[1]`) cannot be removed by any flag ([01](01-reque
 
 - **Keep everything and add instructions**: `--append-system-prompt-file extra.md` (~18.5k tokens of context).
 - **Specialised agent on a subscription (OAuth)**: the trimmed set above (~2.4k tokens plus your prompt). You lose
-  your user settings, so pass what still matters explicitly: `--model`, `--permission-mode`, and
-  `--settings '{"autoMemoryEnabled": false}'` if you don't want auto-memory (without user settings it defaults to on:
-  the default prompt gained a `# Memory` section).
+  your user settings, so pass what still matters explicitly: `--model`, `--permission-mode`, and `--effort` (effort
+  fell back to `medium`). Auto-memory turns on without user settings, but its `# Memory` section is part of
+  `system[2]`, which `--system-prompt` replaces, so it isn't sent (`print-trimmed`'s main prompt is the 25-char marker).
 - **Keep your settings and CLAUDE.md but cut noise**: `--system-prompt-file p.md --disable-slash-commands
-  --strict-mcp-config` (~13k tokens, mostly tools and the agent list).
+  --strict-mcp-config`, mostly tools and the agent list. Not captured as one scenario; estimated from the
+  `print-system-prompt`, `print-strict-mcp` and `print-no-slash-commands` rows: system blocks 136 + tools 23,585 +
+  system turn 9,758 + reminders 4,311 = 37,790 chars plus your prompt (~9.5k tokens).
 - **Smallest possible**: `--bare` with an API key, then write tool guidance yourself in the prompt.
 
 ## Sources

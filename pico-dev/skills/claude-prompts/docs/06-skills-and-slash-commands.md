@@ -2,17 +2,18 @@
 
 ## Three kinds of `/command`
 
-| Kind | Example | Who handles it | Reaches the model? |
-|---|---|---|---|
-| **Built-in CLI command** | `/effort`, `/plugin`, `/fast`, `/config`, `/clear` | The CLI itself; output is shown locally | No (at most recorded as a local-command note) |
-| **Skill** (bundled, user, project, plugin, MCP-served) | `/code-review`, `/simplify`, `/loop`, `/init`, `/claude-prompts` | The model, through the `Skill` tool | Yes: the skill's instructions load into the conversation |
-| **Prompt-type command** run as an agent | `/security-review`, `/batch`, `/schedule` | A prompt sent to the model or a subagent | Yes |
+| Kind | Example | Who handles it | Reaches the model? | Source |
+|---|---|---|---|---|
+| **Built-in CLI command** | `/compact`, `/plugin` | The CLI: "Most built-in commands instead execute fixed logic directly" | Not through the Skill tool | documented ([slash commands][slash-doc]); not in evidence |
+| **Skill** (bundled, user, project, plugin, MCP-served) | `/code-review`, `/simplify`, `/loop`, `/schedule`, `/claude-prompts` | The model, through the `Skill` tool | Yes: the skill's instructions load into the conversation | listing measured ([context-print](../evidence/2.1.357/context-print.md)) |
+| **Built-in command listed as a skill** | `/init`, `/security-review` | The model can call them through `Skill`: both are in the 2.1.357 skills listing | Yes | measured; docs: "A few built-in commands are also available through the Skill tool, including `/init` and `/security-review`" ([slash-doc]) |
 
 ## How skills reach the model
 
 1. **Listing.** The system turn carries "The following skills are available for use with the Skill tool:" with one
-   `- name: description` line per skill. MCP-served skills get their own header, "The skills below are served by MCP
-   servers". It is 19–20k chars in a full setup, **the largest piece of context** ([04](04-context-and-reminders.md)).
+   `- name: description` line per skill. It is 19–20k chars in a full setup, **the largest piece of context**
+   ([04](04-context-and-reminders.md)). The catalog has a separate header for MCP-served skills, "The skills below are
+   served by MCP servers…" ([mcp-skills-header]); no capture contained it.
 2. **Invocation rule** in the main prompt: "When the user types `/<skill-name>`, invoke it via Skill. Only use skills
    listed in the user-invocable skills section" ([02](02-system-prompt.md), row 7b).
 3. **The `Skill` tool** (1,417 chars) is called with `skill` + `args`. The skill's instructions then load into the
@@ -28,7 +29,7 @@
 Turning skills off: `--disable-slash-commands` removes the listing **and** the invocation rule. Removing the `Skill`
 tool (`--tools` without it) does too.
 
-## Native skills in the catalog (`skill-*.md`, 120 pages)
+## Native skills in the catalog (`skill-*.md`, 120 pages at `7d96f5b`)
 
 | Family | Pages | Largest page (tokens) | What it does |
 |---|---|---|---|
@@ -46,7 +47,11 @@ tool (`--tools` without it) does too.
 | `claude-api` | 7 | [claude-api] (718) | Claude API / `ant` CLI guidance |
 | others | — | — | `mod`, `design`, `artifact`, `send`, `setup`, `explain`, `team`, `stuck`, `insights`, `import` |
 
-## Slash commands implemented as agent prompts (`agent-prompt-*`)
+## Commands whose prompt the catalog stores as `agent-prompt-*`
+
+The page prefix is the catalog's filing, not how 2.1.357 offers the command: `/security-review`, `/schedule`, `/init`,
+`/code-review` and `/simplify` are in its skills listing ([context-print](../evidence/2.1.357/context-print.md));
+`/batch`, `/btw` and `/rename` are not.
 
 | Command | Page | Tokens |
 |---|---|---|
@@ -73,6 +78,7 @@ gitignored, so the skill lives in `pico-dev/skills/` and gets copied in (see `pi
 [skills-doc]: https://code.claude.com/docs/en/skills
 [slash-doc]: https://code.claude.com/docs/en/slash-commands
 [plugins-doc]: https://code.claude.com/docs/en/plugins
+[mcp-skills-header]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/system-prompt-mcp-served-skills-list-header.md
 [cr-xhigh]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/skill-code-review-extra-high-bugs-and-conventions-mode.md
 [steward-feedback]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/skill-steward-git-only-host-feedback.md
 [doctor]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/skill-doctor-slash-command.md

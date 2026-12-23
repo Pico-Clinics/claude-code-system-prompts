@@ -8,28 +8,38 @@ catalog lags behind.
 
 1. Starts a stub HTTP server on `127.0.0.1:<free port>`.
 2. Runs `claude` with `ANTHROPIC_BASE_URL` pointing at the stub, once per scenario, prompt `hi`, pinned `--model`
-   (`claude-opus-5-5` unless `run --model` says otherwise; the `*-model-*` scenarios set their own).
+   (`claude-opus-5-5` unless `run --model` says otherwise; the `*-model-*` and `print-mode-*-<model>` scenarios set
+   their own).
    - All `-p` scenarios run first, then one discarded interactive warm-up session, then the interactive scenarios.
-     In 2.1.357 the first interactive session after a `-p` run lacked feature-gated text that every later session
-     had: the Easel chart line in `system[2]` and one sentence of the `code-review` skill description.
+     In an earlier 2.1.357 run the first interactive session after a `-p` run lacked feature-gated text that every
+     later session had: the Easel chart line in `system[2]` and a sentence of the `code-review` skill description
+     (recorded in a `capture.py` comment; not in evidence).
    - `-p` scenarios add `--no-session-persistence` (that flag works only with `-p`).
    - `print-stream-json` sends the prompt as a stream-json message on stdin instead of as an argument.
    - `print-switch-*` drive a stream-json session step by step: user messages and `set_permission_mode` control
-     requests. For these the stub answers each request (text "ok", or a scripted Bash call), so later turns happen.
+     requests. For these the stub replies to each request (text "ok", or a scripted Bash call that `claude` runs
+     locally), so later turns happen. `print-switch-into-bypass` starts in `manual` with
+     `--allow-dangerously-skip-permissions`: without it, 2.1.357 refused the switch into bypass.
    - Servers in a repo-root `.mcp.json` are left out with a per-run `--settings '{"disabledMcpjsonServers": […]}'`:
      interactive mode would wait at their approval dialog, and they aren't Claude Code defaults. Nothing is saved.
    - Interactive scenarios run under a pseudo-terminal (`script -q /dev/null claude …`). They are stopped once requests
      settle, and the transcript of the session they created is moved to the Trash.
 3. The stub saves each request body plus an **allow-list of headers** (`anthropic-beta`, `anthropic-version`,
-   `user-agent`, `x-app`), then answers HTTP 400 (except in `print-switch-*`). Auth headers are never written, and nothing reaches Anthropic.
-4. `summarize` picks the **first** request carrying the user's `hi`. It skips the interactive quota probe, the retries
+   `user-agent`, `x-app`), then answers HTTP 400, except in `print-switch-*` (above). Auth headers are never written.
+   No request body reaches Anthropic, because Messages API calls go to the stub. Claude Code's own telemetry and
+   feature-flag traffic is not redirected.
+4. `run` writes, per scenario, the raw requests, `run.log` and `status.json` (request count, failed steps, every
+   step's outcome), plus `stderr.log` for the stream-json step scenarios (`print-switch-*`). One failed scenario
+   doesn't stop the run, but `run` exits non-zero when any scenario failed.
+5. `summarize` picks the **first** request carrying the user's `hi`. It skips the interactive quota probe, the retries
    and the flattened fallback ([01](01-request-anatomy.md)). It then writes redacted Markdown into
    `evidence/<version>/`, including `modes.md` (`-p` vs interactive), `models.md` (per-model diff,
-   [12](12-prompts-by-model.md)) and `permission-modes.md` ([13](13-permission-modes.md)).
-5. A difference seen in only one capture may be start-up timing (feature flags, MCP servers still connecting).
+   [12](12-prompts-by-model.md)) and `permission-modes.md` ([13](13-permission-modes.md)). A scenario that is
+   missing or failed is listed under "Not captured or failed" in `matrix.md`.
+6. A difference seen in only one capture may be start-up timing (feature flags, MCP servers still connecting).
    Re-run that scenario before you trust it.
-6. Don't edit files in the repo during a run: the git status in `user-context` would then differ between
-   scenarios. `run` warns and exits 1 if the working tree changed.
+7. Run on a clean working tree and don't edit files in the repo during a run: the git status in `user-context` is part
+   of the request and would then differ between scenarios. `run` warns and exits 1 if the working tree changed.
 
 ## Commands (from the source repo root)
 
@@ -38,11 +48,11 @@ python3 -I pico-dev/scripts/capture.py scenarios                       # list th
 python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~3 min); raw → pico-dev/.captures/<ver>/
 python3 -I pico-dev/scripts/capture.py run --scenario print-default    # one scenario (repeatable)
 python3 -I pico-dev/scripts/capture.py summarize                       # redacted evidence → skills/claude-prompts/evidence/<ver>/
-python3 -I pico-dev/scripts/capture.py check-leaks pico-dev            # scan for emails, UUIDs, home paths, username
+python3 -I pico-dev/scripts/capture.py check-leaks pico-dev            # scan for personal data (below)
 python3 -m unittest discover -s pico-dev/tests                         # tests
 ```
 
-`--bare` needs an API key, so that scenario passes a dummy key that only ever reaches localhost.
+`--bare` needs an API key, so that scenario passes a dummy key; its Messages API calls go to the stub.
 
 ## Fresh-terminal environment
 
@@ -63,17 +73,22 @@ Applied to everything written outside `.captures/`:
 | Temp and scratchpad paths | `<TMPDIR>` |
 | `-Users-<name>-` project slugs, the local username | `-Users-<USER>`, `<USER>` |
 | `Git user: …` | `Git user: <GIT_USER>` |
+| Plan-file names (`~/.claude/plans/<random>.md`, random per session) | `<PLAN_FILE>` |
 | CLAUDE.md bodies | `<CLAUDE_MD: N chars>` |
 | `# userEmail` context | `<USER_EMAIL_CONTEXT>` |
 | `metadata.user_id` | not written |
 | Skill and MCP-server descriptions | names and sizes only |
 
-`summarize` exits with code 1 if any leak pattern survives. Raw captures in `pico-dev/.captures/` are gitignored and
-unredacted. Don't share them.
+`summarize` refuses to write any evidence (exit 1) when its leak check still finds something. `check-leaks PATH…`
+flags emails, UUIDs (account and session ids), 64-hex device ids, home and temp paths, `-Users-<name>` slugs,
+`Git user:` names and the local username in every file under the paths, except `.captures/`, `__pycache__/`, `.git/`
+and binary files. It fails on a missing path, and it can't recognise CLAUDE.md text: check that by eye. Raw captures in
+`pico-dev/.captures/` are gitignored and unredacted. Don't share them.
 
 ## Refreshing after a Claude Code update
 
-1. `claude --version`; then `capture.py run && capture.py summarize`. This creates `evidence/<new-version>/`.
+1. `claude --version`; then, on a clean working tree, `capture.py run && capture.py summarize`. This creates
+   `evidence/<new-version>/`. If `run` reports failed scenarios, read their `run.log` and `status.json` first.
 2. Diff against the previous version:
    `diff -r skills/claude-prompts/evidence/<old> skills/claude-prompts/evidence/<new>`.
 3. Update the docs that cite changed numbers or sections, and the version named in `SKILL.md`.
@@ -82,6 +97,7 @@ unredacted. Don't share them.
 
 - One machine, one account, one set of settings and plugins. Your captures will differ where your settings, plugins
   and MCP servers differ.
-- The stub answers with an error, so this shows the **first** request of a session only, not later turns (tool
-  results, compaction, plan-mode reminders).
+- The stub answers HTTP 400, so a scenario shows only the **first** request of a session (and its retries), except
+  `print-switch-*`, which capture later turns, tool results and plan notes. Compaction and long sessions are not
+  captured.
 - Token counts are estimates (chars/4). Exact counts need the token-counting API.

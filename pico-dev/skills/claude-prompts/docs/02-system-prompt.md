@@ -21,7 +21,7 @@ means no catalog page holds that text.
 | — | `# Memory` (persistent file-based memory, `MEMORY.md` index) | 2,767 | both | auto-memory on (your `autoMemoryEnabled: false` removes it) | live only; related: [memory-building] |
 | 8 | `# Environment`: Claude 5 model IDs; CLI/desktop/web/IDE surfaces; Fast mode | 620 | both | always; the Fast mode line is dropped by `--exclude-dynamic-system-prompt-sections` (not moved: it appears nowhere else in the request) | live only; model-family wording also in [fable-identity] |
 | 8b | "If a tool named mcp__easel__chart is available, call it…" (closes the `# Environment` block) | 129 | interactive | feature-gated; missing from the first interactive session after a `-p` run ([10](10-capture-method.md)) | live only |
-| 9 | `# Context management`: "you don't need to wrap up early" | 280 | both | always | live only; announced as "Context management (lean rewrite)" in the [changelog] |
+| 9 | `# Context management`: "you don't need to wrap up early" | 280 | both | always | live only; announced as "Context management (lean rewrite)" in the [changelog] (2.1.301), whose 2.1.326 entry records the removal of the whole lean-rewrite set |
 | 10 | "When you have enough information to act, act…" | 277 | both | always | [act-when-ready] |
 | 11 | "Do build original games… Don't build a recreation…" | 265 | both | Opus 5.5 and Fable 5.2 only; Sonnet 5.6 gets a different games paragraph ([12](12-prompts-by-model.md)) | [games] |
 | 12 | "EndConversation (deferred tool): for sustained user abuse…" | 241 | interactive | EndConversation is deferred (not on Haiku 5.5) | live only; tool text in [endconv] |
@@ -38,14 +38,17 @@ loaded, features enabled), so expect a session's prompt to differ from the captu
 
 ## What the template variables tell you
 
-[harness] shows how one template serves several surfaces: `OPENING` picks the intro (default, output style, subagent),
-`CYBER_RISK_INSTRUCTION` inserts section 2, `EXPLAINS_SYSTEM_TURNS` switches between "system turns" and
-`<system-reminder>` wording, and `PASTED_CONTENT_SENTENCE` adds the pasted-content bullet. Catalog pages show **all**
-branches; the capture shows the branch your session actually takes.
+[harness] shows how one template serves several surfaces: `OPENING` picks one of two intros (output style or default)
+and, for subagents, drops the Markdown and `file:line` bullets. `CYBER_RISK_INSTRUCTION` inserts section 2,
+`EXPLAINS_SYSTEM_TURNS` switches between "system turns" and `<system-reminder>` wording, and `PASTED_CONTENT_SENTENCE`
+adds the pasted-content bullet. Catalog pages show **all** branches; the capture shows the branch your session
+actually takes.
 
 ## Alternatives in the catalog that the live prompt doesn't use
 
-Useful raw material for custom prompts. Older, more verbose sections from the pre-"lean" prompt:
+Useful raw material for custom prompts. Older, more verbose sections from the pre-"lean" prompt. (The catalog's
+"lean rewrite" pages were a feature-gated set of alternates added in 2.1.301; the [changelog]'s 2.1.326 entry records
+the removal of the whole set, 23 prompts.)
 
 | Page | Tokens | Gist |
 |---|---|---|

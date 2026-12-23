@@ -1,8 +1,8 @@
 # 07 — Reading guide to Claude Code's native prompts
 
-A curated path through the catalog (2,513 pages): the pages worth reading to learn how Claude Code steers the model.
-Tokens are the catalog's counts. For everything else, use the catalog README (`README.md` at the repo root, or
-[online][catalog]).
+A curated path through the catalog (2,513 pages at `7d96f5b`): the pages worth reading to learn how Claude Code steers
+the model. Tokens are the catalog's counts. For everything else, use the catalog README (`README.md` at the repo root,
+or [online][catalog]).
 
 ## 1. Core behaviour and methodology
 
@@ -33,12 +33,12 @@ Tokens are the catalog's counts. For everything else, use the catalog README (`R
 
 | Page | Tokens | Read it for |
 |---|---|---|
-| [plan-active] | 51 | The short "plan mode is active, stay read-only" reminder |
-| [plan-diskless] | 1,242 | The long plan-mode reminder variant (workflow, questions, plan file) |
-| [plan-subagent] | 456 | Plan mode as seen by a subagent |
+| [plan-active] | 51 | The short "Entered plan mode… DO NOT write or edit any files yet" reminder |
+| [plan-diskless] | 1,242 | Plan mode in a session without a local plan file: the plan goes to a Claude Doc or the reply. Its `## Plan Workflow` is the one 2.1.357 sends ([13](13-permission-modes.md)) |
+| [plan-subagent] | 456 | Plan mode as seen by a subagent. Its `## Plan File Info` is the one 2.1.357 sends |
 | [plan-phase4] | 238 | Final plan-writing instructions |
 | [plan-reentry] · [plan-exited] · [plan-user-exit] | 220 · 57 · 182 | Entering and leaving plan mode |
-| [plan-approval] | 360 | Only ExitPlanMode asks for approval |
+| [plan-approval] | 360 | Only ExitPlanMode asks for approval (the interactive plan note's ending) |
 | [tool-exitplan] · [tool-enterplan] · [tool-askuser] | 442 · 646 · 203 | The tools that drive plan mode |
 | [ultraplan] · [ultraplan-mode] | 870 · 646 | Remote "ultraplan" variant |
 
@@ -73,8 +73,8 @@ See [06](06-skills-and-slash-commands.md) for the full map. Best reads: [securit
 | Page | Tokens | Read it for |
 |---|---|---|
 | [agent-hook] · [hook-eval] · [hook-eval-stop] | 275 · 263 · 510 | LLM-evaluated hooks returning pass/fail |
-| [auto-mode] | 244 | Auto permission mode |
-| [security-monitor] | 10,528 | The action classifier for autonomous agents (largest page) |
+| [auto-mode] | 244 | An older (2.1.139) "continuous execution" prompt: execute immediately, minimize interruptions. Not the 2.1.357 auto note, which starts with [stop-only] ([13](13-permission-modes.md)) |
+| [security-monitor] | 10,528 | The action classifier for autonomous agents (largest agent prompt) |
 | [loop-check] · [loop-persist] | 1,484 · 1,630 | Autonomous `/loop` ticks |
 
 ## 8. Small utility prompts
@@ -146,6 +146,7 @@ announces itself.
 [hook-eval]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/agent-prompt-hook-condition-evaluator.md
 [hook-eval-stop]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/agent-prompt-hook-condition-evaluator-stop.md
 [auto-mode]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/system-prompt-auto-mode.md
+[stop-only]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/system-reminder-stop-only-programs-you-started.md
 [security-monitor]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/agent-prompt-security-monitor-for-autonomous-agent-actions-first-part.md
 [loop-check]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/system-prompt-autonomous-loop-check.md
 [loop-persist]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/system-prompt-autonomous-loop-persistence-guidance-claude-code-loop-persistent.md

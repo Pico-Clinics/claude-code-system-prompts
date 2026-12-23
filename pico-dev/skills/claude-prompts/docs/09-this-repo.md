@@ -9,6 +9,8 @@ was checked, not necessarily the first release with that text. Absence from the 
 
 ## Layout
 
+Counts are at the pinned commit `7d96f5b`.
+
 | Path | Content |
 |---|---|
 | `system-prompts/` | 2,513 pages, one prompt piece each |
@@ -57,8 +59,11 @@ branches; which branch a session takes is only visible in a capture ([10](10-cap
 ## Drift: catalog vs live (2.1.350 vs 2.1.357)
 
 - Main prompt: every core sentence matches a page. `# Environment`, `# Context management`, the session-specific
-  bullets and the system-turn headers are live only ([02](02-system-prompt.md), [04](04-context-and-reminders.md)).
-- Tools: most are covered, but `Bash` only 4 of 13 lines ([03](03-tools.md)).
+  bullets and most system-turn headers are live only ([02](02-system-prompt.md), [04](04-context-and-reminders.md)).
+  The deferred-tools header, the "MCP servers are still connecting" note, the MCP-served skills header and auto
+  mode's "Stop only the programs that you started" line do have pages ([04](04-context-and-reminders.md),
+  [06](06-skills-and-slash-commands.md)).
+- Tools: most are covered, but `Bash` only 1 of its 13 longer lines ([03](03-tools.md)).
 - So: use `evidence/` for **what is sent now**, and the catalog for **variants and history**.
 
 ## Customising Claude Code with it
