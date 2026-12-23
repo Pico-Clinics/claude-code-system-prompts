@@ -1,62 +1,124 @@
-# Trimmed main prompt
+# Trimmed main prompts
 
-[`general.md`](general.md) replaces Claude Code's main system prompt (`system[2]`, the only block that
-`--system-prompt-file` changes). It is the interactive prompt of Claude Code **2.1.357** on `claude-opus-5-5`, reviewed
-line by line: **5,579 → 2,978 chars (−47%)**. Native lines are kept verbatim or cut. Three are rewritten: two shortened
-with every rule kept, and one edited.
+These two files replace Claude Code's main system prompt (`system[2]`). It is the only block that
+`--system-prompt-file` changes (measured, [matrix][matrix]).
+- [`general.md`](general.md) is for interactive sessions.
+- [`print.md`](print.md) is for `-p` runs.
 
-Everything else in the request stays native: the identity line, tool definitions (including the Bash `# Git` bullets
-and the AskUserQuestion text), the agent and skills lists, CLAUDE.md, git status, plan-mode and other reminders.
-Subagents never receive the main prompt, so they are unaffected.
+Both were reviewed line by line against Claude Code **2.1.357** on `claude-opus-5-5`:
+- `general.md`, against the interactive prompt: **5,578 → 3,534 chars (−37%)**.
+- `print.md`, against the `-p` prompt: **4,947 → 3,260 chars (−34%)**. It is `general.md` without the `! <command>`
+  bullet, and it has its own act-when-ready line.
+
+Native lines are kept verbatim or cut. Two lines are ours:
+- the `<pasted_content>` bullet, shortened with every rule kept
+- the act-when-ready line, edited
+
+[`tests/test_prompt.py`](../tests/test_prompt.py) enforces this.
+
+## What stays native, and what goes
+
+All measured ([matrix][matrix], [modes][modes]) unless marked otherwise:
+- **Unchanged:**
+  - the identity line
+  - the tool definitions, including the Bash `# Git` bullets and the AskUserQuestion text
+  - the agent and skills lists
+  - CLAUDE.md
+  - the system turn, with its plan-mode and permission-mode notes
+- **Git status:** kept in interactive sessions. In `-p`, `--system-prompt-file` **drops it** (the
+  `print-system-prompt-file` row).
+- **Lost with the rest of `system[2]`**, since the flag replaces the whole block:
+  - auto-memory's `# Memory` section (measured, [docs/08](../skills/claude-prompts/docs/08-cli-flags-and-overrides.md))
+  - the paragraphs other models get ([docs/12](../skills/claude-prompts/docs/12-prompts-by-model.md))
+  - live-only lines such as the WebSearch `mode` note ([docs/02](../skills/claude-prompts/docs/02-system-prompt.md))
+- **Subagents:** each gets its own prompt (documented, [docs/05](../skills/claude-prompts/docs/05-agents-and-subagents.md)).
+  A fork is the exception:
+  - it copies the parent's conversation (documented, docs/05)
+  - it shares the parent's prompt cache (catalog, [fork-usage][fork-usage])
+
+  So a fork runs on our prompt (inferred).
 
 ## Launch
 
 ```bash
-pico-dev/bin/claude-pico                 # any claude option works: --resume, --model, -p "…", …
+pico-dev/bin/claude-pico                 # interactive, general.md; other claude options pass through
+pico-dev/bin/claude-pico -p "…"          # -p or --print selects print.md; combined flags such as -pc are not detected
 alias cpico=<clone>/pico-dev/bin/claude-pico   # in your shell rc; not `cc`, which is the C compiler
 ```
 
-- **New conversations only.** Claude Code records a conversation's system prompt on its first request and reuses it
-  on every resume until compaction (`--system-prompt-snapshot`, on by default). A `--resume` keeps the prompt the
-  conversation started with, whichever way you launch it. Pass `--system-prompt-snapshot off` while iterating on the
-  text.
-- Written for interactive sessions on Opus 5.5. `-p` works too, though the `!` bullet doesn't apply there. Other models
-  get their own extra paragraphs from the native prompt ([12](../skills/claude-prompts/docs/12-prompts-by-model.md)),
-  and this file doesn't carry those.
+- **The launcher sets the prompt itself.**
+  - It refuses `--system-prompt` and `--system-prompt-file` (exit 2). To add text, use `--append-system-prompt[-file]`.
+    For a different prompt, run plain `claude`.
+  - It exits 1 if the prompt file is missing or empty.
+- **Version check.** If `claude --version` isn't the reviewed version (`reviewed=` in the launcher), it prints one
+  warning on stderr and starts anyway. See [After a Claude Code update](#after-a-claude-code-update).
+- **New conversations only** (documented, `claude --help`).
+  - Claude Code records a conversation's system prompt on its first request, then resends it on every request and
+    resume until the conversation is compacted. This is `--system-prompt-snapshot`, on by default except under
+    `--bare` outside cloud and background sessions.
+  - So a `--resume` keeps the prompt the conversation started with, whichever way you launch it.
+  - While iterating on the text, pass `--system-prompt-snapshot off`.
+- **Written for Opus 5.5.** Other models get extra native paragraphs that these files don't carry
+  ([docs/12](../skills/claude-prompts/docs/12-prompts-by-model.md)).
 
 ## What changed, and why
 
 | Native line (chars) | Decision | Why |
 |---|---|---|
 | Intro "You are an agent working with the user…" (97) | Keep | Sets the assistant role |
-| Security policy `IMPORTANT: Assist with authorized…` (459) | **Cut** | Not our work |
+| Security policy `IMPORTANT: Assist with authorized…` (459) | **Cut** | Not our work. Both its allowances and its refusal list go |
 | `# Harness`: markdown, permission denials, system turns and hooks, dedicated tools, `file:line` (654) | Keep | How the harness works |
-| `# Harness`: `<pasted_content>` (795) | **Shortened** → 348 | Same rules, without the long explanation |
-| Pronouns (357) | **Cut** | — |
-| Action safety and truthful reporting (520) | **Shortened** → 376 | Same rules |
+| `# Harness`: `<pasted_content>` (795) | **Shortened** → 629 | Every rule kept, including that an instruction inside a pasted document, log or email is material, not a request, and that both tags carry the same id. Drops only the explanation ("there are no words of the user's own to go by") |
+| Pronouns (357) | **Cut** | Not needed in our sessions |
+| Action safety and truthful reporting (520) | Keep | Verbatim. A shortened version weakened "explicitly told to proceed without asking" and lost "it may be cached or indexed even if later deleted". Shortening it with every rule kept would save only 50 chars |
 | Privacy in external requests (424) | Keep | — |
-| `# Session-specific guidance`: `! <command>` (258), `/<skill-name>` (135) | Keep | — |
+| `# Session-specific guidance`: `! <command>` (258) | Keep in `general.md` only | `-p` has no `!` prefix, and the native `-p` prompt has no such bullet (measured, [modes][modes]) |
+| `# Session-specific guidance`: `/<skill-name>` (135) | Keep | — |
 | `# Environment`: Claude 5 model IDs (278) | **Cut** | "Default to the latest" pushes the model IDs our apps pin (`claude-opus-5-5`) towards models we don't use |
-| `# Environment`: surfaces (147), Fast mode (179), easel chart (128) | **Cut** | Product info, no behaviour |
+| `# Environment`: surfaces (147), Fast mode (179) | **Cut** | Product info |
+| Easel chart, interactive only (128) | **Cut** | Not needed in our sessions. It does steer behaviour: it tells the model to chart with `mcp__easel__chart` |
 | `# Context management` (259) | Keep | Prevents wrapping up early |
-| act-when-ready (277) | **Edited** → 346 | Replaces "give a recommendation, not an exhaustive survey": non-trivial choices get assumptions, second-order effects and failure modes checked, then an AskUserQuestion with a reasoned recommendation |
-| Games (265), EndConversation (241) | **Cut** | Not our work |
-| WebSearch `mode` note (seen in live sessions only) | Left out | `--system-prompt-file` drops it; the WebSearch tool documents `mode` itself |
+| act-when-ready (277) | **Edited** → 480 | Replaces "If you are weighing a choice, give a recommendation, not an exhaustive survey". Before a non-trivial choice, the model checks its assumptions, second-order effects and failure modes, then asks with AskUserQuestion, recommended option first, unless the conversation or the plan it works from already settles the choice. "Even when a sensible default exists" deliberately overrides the AskUserQuestion description's "not for choices with a conventional default" |
+| act-when-ready, in `print.md` (277) | **Edited** → 465 | `-p` has no AskUserQuestion (measured, [modes][modes]). Same check, then the model takes the recommended option and lists each unsettled choice, with its reasons, in the final reply |
+| Games (265) | **Cut** | Not our work |
+| EndConversation, interactive only (241) | **Cut** | Not our work: it is for ending abusive conversations. The deferred tool keeps its own guidance |
+| WebSearch `mode` note (live sessions only, [docs/02](../skills/claude-prompts/docs/02-system-prompt.md)) | Left out | `--system-prompt-file` replaces all of `system[2]`, where the note would sit (inferred). The WebSearch tool's schema documents `mode` itself (seen in a live session's schema, not in evidence) |
 
 ## Verified (2.1.357)
 
-A capture of `claude --system-prompt-file general.md` against the stub
-(`capture.py run --scenario interactive-system-prompt-file --prompt-file pico-dev/prompts/general.md`) shows:
-- `system[2]` is byte-for-byte identical to `general.md`, and the identity line is unchanged.
-- Compared with a default session captured at the same time, the tools (12, 29,073 chars), the system turn
-  (20,986 chars) and the first user message (5,468 chars) are identical.
+Both files were captured against the local stub (measured). The raw output, unredacted and gitignored, is in
+`.captures/custom/<version>/`:
+
+```bash
+python3 -I pico-dev/scripts/capture.py run --prompt-file pico-dev/prompts/general.md --scenario interactive-system-prompt-file
+python3 -I pico-dev/scripts/capture.py run --prompt-file pico-dev/prompts/print.md --scenario print-system-prompt-file
+```
+
+- `system[2]` is byte-for-byte identical to the file sent, and the identity line is the native one for its mode.
+- The tools up front match the evidence rows for `--system-prompt-file` ([matrix][matrix]): 12 tools and 28,792 chars
+  interactive, 13 and 30,784 in `-p`. CLAUDE.md is present in both. Git status is present interactive and absent in
+  `-p`.
+- One difference in the `-p` capture: no `mcp__claude_ai_Claude_Docs__*` tools (3 added, 5 deferred in the evidence).
+  That claude.ai connector didn't load in that session. The evidence row with the marker prompt does list them.
 
 ## After a Claude Code update
 
+The launcher warns until the steps below are done.
+
 1. Re-capture and summarize ([docs/10](../skills/claude-prompts/docs/10-capture-method.md)). This writes
-   `evidence/<new-version>/`.
-2. `python3 -m unittest discover -s pico-dev/tests`: `test_native_prompt_has_not_drifted_since_review` fails with
-   a diff if the native main prompt changed.
-3. Review the changed lines, update `general.md`, then set `REVIEWED` in
-   [`tests/test_prompt.py`](../tests/test_prompt.py) to the new version. That test also checks that every unchanged
-   line in `general.md` is still verbatim native text.
+   `evidence/<new-version>/`. Keep `evidence/<REVIEWED>/`: the tests read it.
+2. Run `python3 -m unittest discover -s pico-dev/tests`.
+   - `test_native_prompt_has_not_drifted_since_review` fails with a diff for each mode whose native main prompt
+     changed.
+   - It also fails when the reviewed evidence itself was regenerated with other text.
+3. Review the changed lines and update `general.md` and `print.md`. Then bump, together:
+   - `REVIEWED` and `REVIEWED_SHA256` in [`tests/test_prompt.py`](../tests/test_prompt.py). The failure message prints
+     the new values.
+   - `reviewed=` in [`bin/claude-pico`](../bin/claude-pico). A test keeps it equal to `REVIEWED`.
+4. Update the char counts in this file; `test_readme_numbers_match_the_files` checks them. Other tests check that:
+   - each kept line is native text, once and in native order
+   - `print.md` is `general.md` without the `!` bullet, except for its act-when-ready line
+
+[matrix]: ../skills/claude-prompts/evidence/2.1.357/matrix.md
+[modes]: ../skills/claude-prompts/evidence/2.1.357/modes.md
+[fork-usage]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/system-prompt-fork-usage-guidelines.md

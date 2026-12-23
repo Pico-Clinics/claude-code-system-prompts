@@ -861,32 +861,86 @@ class RunTests(unittest.TestCase):
         rc, _ = self.cmd_run(lambda stub, sc, model, sink, *a, **kw: self.write_status(sink, sc.name, True))
         self.assertEqual(rc, 0)
 
-    def test_prompt_file_runs_only_file_scenarios_under_custom(self) -> None:
-        prompt = self.tmp / "my prompt.md"
-        prompt.write_text("MY PROMPT\n")
-        calls = []
+    def recording_run_one(self) -> tuple[list[tuple[str, tuple[str, ...], Path]], Any]:
+        """A run_one fake that succeeds, and the (scenario, args, sink) of each call it gets."""
+        calls: list[tuple[str, tuple[str, ...], Path]] = []
 
         def fake_run_one(stub: object, sc: cap.Scenario, model: str, sink: Path, *a: object, **kw: object) -> str:
             calls.append((sc.name, sc.args, sink))
             return self.write_status(sink, sc.name, True)
+        return calls, fake_run_one
 
+    def assert_refused(self, prompt_file: str, scenario: tuple[str, ...] | None = None) -> str:
+        """`run --prompt-file` exits 2 before it runs anything or creates a folder. Returns its output."""
+        calls, fake_run_one = self.recording_run_one()
+        rc, output = self.cmd_run(fake_run_one, scenario=scenario, prompt_file=prompt_file)
+        self.assertEqual(rc, 2, output)
+        self.assertEqual(calls, [])
+        self.assertFalse((self.tmp / "captures").exists())
+        return output
+
+    def prompt(self) -> Path:
+        prompt = self.tmp / "my prompt.md"
+        prompt.write_text("MY PROMPT\n")
+        return prompt
+
+    def test_prompt_file_runs_only_file_scenarios_under_custom(self) -> None:
+        prompt = self.prompt()
+        file_scs = [s for s in cap.scenarios(prompt) if s.name.endswith("-system-prompt-file")]
+        expected = [s.name for s in sorted(file_scs, key=lambda s: s.mode != "print")]
+        self.assertTrue(expected)
+        calls, fake_run_one = self.recording_run_one()
         rc, _ = self.cmd_run(fake_run_one, scenario=None, prompt_file=str(prompt))
         self.assertEqual(rc, 0)
         runs = [c for c in calls if c[0] != "warm-up"]
-        self.assertEqual([c[0] for c in runs], ["print-system-prompt-file", "interactive-system-prompt-file"])
-        custom = self.tmp / "captures" / "9.9.9" / "custom"
+        self.assertEqual([c[0] for c in runs], expected)
+        custom = self.tmp / "captures" / "custom" / "9.9.9"
         for name, args, sink in runs:
             with self.subTest(name):
                 self.assertEqual(args, ("--system-prompt-file", str(prompt.resolve())))
                 self.assertEqual(sink, custom / name)
-        # The marker prompt is not written, and nothing lands where summarize looks.
-        self.assertEqual(sorted(p.name for p in (self.tmp / "captures" / "9.9.9").iterdir()), ["custom"])
+        # The marker prompt is not written, and there is no <version>/ folder for summarize to read.
+        self.assertEqual(sorted(p.name for p in custom.iterdir()), sorted([*expected, "meta.json"]))
+        self.assertFalse((self.tmp / "captures" / "9.9.9").exists())
+
+    def test_prompt_file_with_one_scenario_runs_the_warm_up_and_it(self) -> None:
+        calls, fake_run_one = self.recording_run_one()
+        rc, output = self.cmd_run(fake_run_one, scenario=("interactive-system-prompt-file",),
+                                  prompt_file=str(self.prompt()))
+        self.assertEqual(rc, 0, output)
+        custom = self.tmp / "captures" / "custom" / "9.9.9"
+        self.assertEqual([(name, sink) for name, _, sink in calls],
+                         [("warm-up", custom / "_warm-up"),
+                          ("interactive-system-prompt-file", custom / "interactive-system-prompt-file")])
+
+    def test_prompt_file_refuses_a_mixed_scenario_list(self) -> None:
+        output = self.assert_refused(str(self.prompt()), ("interactive-system-prompt-file", "interactive-default"))
+        self.assertIn("interactive-default", output)
+        self.assertNotIn("interactive-system-prompt-file", output)
+
+    def test_prompt_file_refuses_a_scenario_that_reads_no_file(self) -> None:
+        self.assertIn("print-default", self.assert_refused(str(self.prompt()), ("print-default",)))
 
     def test_prompt_file_must_exist(self) -> None:
-        rc, output = self.cmd_run(lambda *a, **kw: self.fail("no scenario should run"), scenario=None,
-                                  prompt_file=str(self.tmp / "missing.md"))
-        self.assertEqual(rc, 2)
-        self.assertIn("no such prompt file", output)
+        self.assertIn("no such prompt file", self.assert_refused(str(self.tmp / "missing.md")))
+
+    def test_empty_prompt_file_is_an_error_not_a_full_run(self) -> None:
+        self.assertIn("no such prompt file", self.assert_refused(""))
+
+    def test_prompt_file_must_not_be_a_folder(self) -> None:
+        self.assertIn("no such prompt file", self.assert_refused(str(self.tmp)))
+
+    def test_relative_prompt_file_is_resolved_against_the_callers_cwd(self) -> None:
+        # claude runs with cwd=REPO_ROOT, so a relative path must be made absolute first.
+        elsewhere = self.tmp / "elsewhere"
+        (elsewhere / "prompts").mkdir(parents=True)
+        (elsewhere / "prompts" / "p.md").write_text("MY PROMPT\n")
+        self.enterContext(contextlib.chdir(elsewhere))
+        calls, fake_run_one = self.recording_run_one()
+        rc, output = self.cmd_run(fake_run_one, scenario=("print-system-prompt-file",), prompt_file="prompts/p.md")
+        self.assertEqual(rc, 0, output)
+        self.assertEqual([args for _, args, _ in calls],
+                         [("--system-prompt-file", str((elsewhere / "prompts" / "p.md").resolve()))])
 
 
 # --------------------------------------------------------------------------- stream-json steps
@@ -1106,11 +1160,11 @@ class SummarizeTests(unittest.TestCase):
             (self.root / name / f"{i:02d}_v1_messages.json").write_text(json.dumps(body))
             (self.root / name / f"{i:02d}_v1_messages.headers.json").write_text(json.dumps({"anthropic-beta": "b1"}))
 
-    def run_summarize(self, **patches: Any) -> tuple[int, str, str]:
+    def run_summarize(self, version: str = "9.9.9", **patches: Any) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.multiple(cap, REPO_ROOT=self.tmp, CAPTURES=self.tmp / ".captures",
                                  EVIDENCE=self.tmp / "evidence", **patches), captured(out, err):
-            rc = cap.cmd_summarize(argparse.Namespace(version="9.9.9"))
+            rc = cap.cmd_summarize(argparse.Namespace(version=version))
         return rc, out.getvalue(), err.getvalue()
 
     def summarize(self) -> dict[str, str]:
@@ -1138,6 +1192,19 @@ class SummarizeTests(unittest.TestCase):
         self.assertIn("tools-print.md", err)
         evidence = self.tmp / "evidence"
         self.assertEqual([p for p in evidence.rglob("*") if p.is_file()] if evidence.exists() else [], [])
+
+    def test_nothing_captured_is_an_error_and_writes_nothing(self) -> None:
+        # A version folder with no scenario, or only side calls, has no main request to render.
+        (self.tmp / ".captures" / "9.9.7").mkdir()
+        side_calls_only = self.tmp / ".captures" / "9.9.8" / "print-default"
+        side_calls_only.mkdir(parents=True)
+        (side_calls_only / "00_v1_messages.json").write_text(json.dumps(probe_body()))
+        for version in ("9.9.7", "9.9.8"):
+            with self.subTest(version):
+                rc, _, err = self.run_summarize(version)
+                self.assertEqual(rc, 2)
+                self.assertIn("nothing captured", err)
+                self.assertFalse((self.tmp / "evidence").exists())
 
     def test_warns_about_scenarios_missing_or_failed(self) -> None:
         self.write("print-append", [probe_body()])

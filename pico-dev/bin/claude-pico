@@ -1,5 +1,31 @@
 #!/usr/bin/env bash
-# Claude Code with pico-dev's trimmed main prompt (../prompts/general.md). Every claude option passes through.
+# Claude Code with pico-dev's trimmed main prompt: ../prompts/print.md if an argument is exactly -p or --print (combined
+# short flags such as -pc are not detected), else ../prompts/general.md. Every claude option passes through except
+# --system-prompt and --system-prompt-file (also as --opt=value): claude-pico sets the system prompt itself, so it
+# exits 2 rather than guess which one claude would use. It exits 1 if the chosen prompt file is missing or empty, and
+# warns on stderr, then runs anyway, when `claude --version` isn't the version the prompts were reviewed for.
 set -euo pipefail
-here=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
-exec claude --system-prompt-file "$here/../prompts/general.md" "$@"
+reviewed=2.1.357  # the Claude Code version prompts/*.md were reviewed for; equals REVIEWED in tests/test_prompt.py
+src=$(realpath "${BASH_SOURCE[0]}")  # on its own line, so a failing realpath stops the script under set -e
+prompts=${src%/*/*}/prompts
+prompt=$prompts/general.md
+for arg in "$@"; do
+  case $arg in
+    -p | --print) prompt=$prompts/print.md ;;
+    --system-prompt | --system-prompt=* | --system-prompt-file | --system-prompt-file=*)
+      echo "claude-pico: ${arg%%=*}: claude-pico sets the system prompt itself. Add to it with" \
+           "--append-system-prompt[-file], or run plain claude for another prompt." >&2
+      exit 2 ;;
+  esac
+done
+[[ -f $prompt ]] || { echo "claude-pico: prompt file not found: $prompt" >&2; exit 1; }
+[[ -s $prompt ]] || { echo "claude-pico: prompt file is empty: $prompt" >&2; exit 1; }
+version=$(claude --version 2>/dev/null) || version=  # a failure warns below instead of stopping under set -e
+version=${version%%[[:space:]]*}  # the first word: "2.1.357 (Claude Code)" -> 2.1.357
+if [[ -z $version ]]; then
+  echo "claude-pico: couldn't read the version from claude --version; prompts reviewed for Claude Code $reviewed" >&2
+elif [[ $version != "$reviewed" ]]; then
+  echo "claude-pico: prompts reviewed for Claude Code $reviewed, installed $version; see pico-dev/prompts/README.md" \
+       "\"After a Claude Code update\"" >&2
+fi
+exec claude --system-prompt-file "$prompt" "$@"

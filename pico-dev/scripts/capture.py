@@ -14,11 +14,11 @@ Usage (from the repo root; -I keeps the script's folder, PYTHON* variables and u
       --model is the baseline; scenarios that pin a model (`*-model-*`, `print-mode-*-<model>`) ignore it.
       Run on a clean working tree and don't edit files meanwhile: the git status block is part of the request.
   python3 -I pico-dev/scripts/capture.py run --prompt-file FILE [--scenario NAME]...
-      Sends FILE in the *-system-prompt-file scenarios only, into .captures/<cc-version>/custom/ (not summarized).
+      Sends FILE in the *-system-prompt-file scenarios only, into .captures/custom/<cc-version>/ (not summarized).
   python3 -I pico-dev/scripts/capture.py summarize [--version VERSION]
   python3 -I pico-dev/scripts/capture.py check-leaks [PATH ...]
 
-Raw captures (unredacted, gitignored): pico-dev/.captures/<cc-version>/<scenario>/
+Raw captures (unredacted, gitignored): pico-dev/.captures/<cc-version>/<scenario>/ (--prompt-file: custom/<cc-version>/)
 Redacted evidence (committed):          pico-dev/skills/claude-prompts/evidence/<cc-version>/
 """
 
@@ -565,26 +565,31 @@ def cmd_run(ns: argparse.Namespace) -> int:
     version = cc_version()
     tree = tree_state()
     tree_id = hashlib.sha1(tree.encode()).hexdigest()[:12]
-    root = CAPTURES / version
-    root.mkdir(parents=True, exist_ok=True)
-    if ns.prompt_file:
-        # A prompt of your own runs only the scenarios that read a prompt file, and its captures go under custom/:
-        # `summarize` reads <version>/<scenario>/ only, so they never reach the committed evidence.
+    custom = ns.prompt_file is not None  # "" (an unset variable) is a missing file, not "no --prompt-file"
+    if custom:
+        # A prompt of your own runs only the scenarios that read a prompt file, into custom/<version>/: `summarize`
+        # reads <version>/<scenario>/, so these never reach the evidence and never create a <version>/ for it.
+        # Resolved here: claude runs with cwd=REPO_ROOT.
         prompt_file = Path(ns.prompt_file).resolve()
         if not prompt_file.is_file():
-            print(f"no such prompt file: {ns.prompt_file}", file=sys.stderr)
+            print(f"no such prompt file: {ns.prompt_file!r}", file=sys.stderr)
             return 2
-        root = root / "custom"
-        root.mkdir(exist_ok=True)
+        root = CAPTURES / "custom" / version
     else:
+        root = CAPTURES / version
         prompt_file = root / "system-prompt-file.md"
-        prompt_file.write_text(FILE_PROMPT + "\n")
-    chosen = [s for s in scenarios(prompt_file) if (not ns.scenario or s.name in ns.scenario)
-              and (not ns.prompt_file or s.name.endswith("-system-prompt-file"))]
-    if not chosen:
-        print("no matching scenario; see `capture.py scenarios` (with --prompt-file, only *-system-prompt-file ones)",
+    available = [s for s in scenarios(prompt_file) if not custom or s.name.endswith("-system-prompt-file")]
+    if custom and (others := [n for n in ns.scenario or [] if n not in {s.name for s in available}]):
+        print(f"with --prompt-file, only *-system-prompt-file scenarios run, not: {', '.join(others)}",
               file=sys.stderr)
         return 2
+    chosen = [s for s in available if not ns.scenario or s.name in ns.scenario]
+    if not chosen:
+        print("no matching scenario; see `capture.py scenarios`", file=sys.stderr)
+        return 2
+    root.mkdir(parents=True, exist_ok=True)
+    if not custom:
+        prompt_file.write_text(FILE_PROMPT + "\n")
     # All -p runs first. Then one discarded interactive session: in 2.1.357 the first interactive session after a
     # -p run left out feature-gated text (the Easel chart line and a code-review skill sentence) that every later
     # session had.
@@ -1546,6 +1551,11 @@ def cmd_summarize(ns: argparse.Namespace) -> int:
     meta = json.loads((root / "meta.json").read_text()) if (root / "meta.json").exists() else {}
     scs = {s.name: s for s in scenarios(root / "system-prompt-file.md")}
     runs = {name: load_requests(root / name) for name in scs if (root / name).is_dir()}
+    missing = [n for n in scs if main_request(runs.get(n, [])) is None]
+    if len(missing) == len(scs):
+        print(f"nothing captured in {root}: no scenario has a main request; run `capture.py run` first",
+              file=sys.stderr)
+        return 2
     statuses = {name: st for name in runs if (st := load_status(root / name)) is not None}
     base = main_request(runs.get("print-default", []))
     model = str(base.body.get("model")) if base else meta.get("model", "?")  # what was sent, not the last --model
@@ -1566,7 +1576,6 @@ def cmd_summarize(ns: argparse.Namespace) -> int:
     for name, text in files.items():
         (dest / name).write_text(text.rstrip("\n") + "\n")
     print(f"wrote {len(files)} files to {dest.relative_to(REPO_ROOT)}")
-    missing = [n for n in scs if main_request(runs.get(n, [])) is None]
     failed = [n for n, st in statuses.items() if not st.get("ok", True)]
     unrecorded = [n for n in runs if n not in statuses]
     trees = {st["tree"] for st in statuses.values() if st.get("tree")}
@@ -1619,7 +1628,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--timeout", type=int, default=90,
                      help="seconds per scenario; in print-switch-*, per step (default: %(default)s)")
     run.add_argument("--prompt-file", help="send this file in the *-system-prompt-file scenarios (only those run); "
-                                           "captures go to .captures/<version>/custom/, which summarize ignores")
+                                           "captures go to .captures/custom/<version>/, which summarize ignores")
     summ = sub.add_parser("summarize", help="write redacted evidence from raw captures")
     summ.add_argument("--version", help="Claude Code version folder (default: installed version)")
     leaks = sub.add_parser("check-leaks", help="scan files for emails, ids, home and temp paths, git user names and "
