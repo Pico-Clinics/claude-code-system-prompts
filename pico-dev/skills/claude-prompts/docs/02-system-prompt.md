@@ -2,7 +2,8 @@
 
 This is the only block `--system-prompt` replaces. Verbatim text:
 [interactive](../evidence/2.1.357/system-prompt-interactive.md) · [print](../evidence/2.1.357/system-prompt-print.md).
-Live order in Claude Code 2.1.357. "Repo" links point to the template in the Piebald catalog (2.1.350); "live only"
+Live order in Claude Code 2.1.357 on `claude-opus-5-5`; other models add or drop paragraphs
+([12](12-prompts-by-model.md)). "Repo" links point to the template in the Piebald catalog (2.1.350); "live only"
 means no catalog page holds that text.
 
 ## Sections in live order
@@ -13,19 +14,21 @@ means no catalog page holds that text.
 | 2 | "IMPORTANT: Assist with authorized security testing…" | 459 | both | always | [cyber] |
 | 3 | `# Harness`: Markdown display, permission denials, system turns and hooks, `<pasted_content>`, prefer dedicated tools, `file:line` refs | 1,464 | both | always; the Markdown and `file:line` bullets are dropped for subagents | [harness] (the pasted-content bullet is a variable, live only) |
 | 4 | "When you use a pronoun for someone…" (they/them) | 357 | both | always | [pronouns] |
-| 5 | "For actions that are hard to reverse or outward-facing, confirm first…" | 520 | both | always | [action-safety] |
+| 5 | "For actions that are hard to reverse or outward-facing, confirm first…" | 520 | both | every model except Opus 5.6 and Sonnet 5.6, which get it without the "confirm first" sentence ([12](12-prompts-by-model.md)) | [action-safety] |
 | 6 | "You must treat information you learn about the user… as private" | 424 | both | always | [privacy] |
 | 7 | `# Session-specific guidance`: `! <command>` bullet | 259 | interactive | interactive only | live only |
 | 7b | `# Session-specific guidance`: "When the user types `/<skill-name>`, invoke it via Skill…" | 163 | both | Skill tool present **and** slash commands enabled; dropped by `--exclude-dynamic-system-prompt-sections` | variant of [skill-in-script] |
 | — | `# Memory` (persistent file-based memory, `MEMORY.md` index) | 2,767 | both | auto-memory on (your `autoMemoryEnabled: false` removes it) | live only; related: [memory-building] |
 | 8 | `# Environment`: Claude 5 model IDs; CLI/desktop/web/IDE surfaces; Fast mode | 620 | both | always; the Fast mode line is dropped by `--exclude-dynamic-system-prompt-sections` (not moved: it appears nowhere else in the request) | live only; model-family wording also in [fable-identity] |
+| 8b | "If a tool named mcp__easel__chart is available, call it…" (closes the `# Environment` block) | 129 | interactive | feature-gated; missing from the first interactive session after a `-p` run ([10](10-capture-method.md)) | live only |
 | 9 | `# Context management`: "you don't need to wrap up early" | 280 | both | always | live only; announced as "Context management (lean rewrite)" in the [changelog] |
 | 10 | "When you have enough information to act, act…" | 277 | both | always | [act-when-ready] |
-| 11 | "Do build original games… Don't build a recreation…" | 265 | both | always | [games] |
-| 12 | "EndConversation (deferred tool): for sustained user abuse…" | 241 | interactive | EndConversation is deferred | live only; tool text in [endconv] |
-| — | Plugin lines, e.g. "If a tool named mcp__easel__chart is available…" | ~130 | both | a plugin registers it; appeared in some runs only (load timing) | not Claude Code text |
+| 11 | "Do build original games… Don't build a recreation…" | 265 | both | Opus 5.5 and Fable 5.2 only; Sonnet 5.6 gets a different games paragraph ([12](12-prompts-by-model.md)) | [games] |
+| 12 | "EndConversation (deferred tool): for sustained user abuse…" | 241 | interactive | EndConversation is deferred (not on Haiku 5.5) | live only; tool text in [endconv] |
+| — | Paragraphs only some models get: training-limits note, image and video rules, Fable 5.2 identity, "Finishing work", Haiku 5.5 completion guidance… | 0–4,500 | both | the session's model | [12](12-prompts-by-model.md) |
 
-Totals: print 4,947 chars (~1.2k tokens), interactive 5,449 (~1.4k tokens).
+Totals on Opus 5.5: print 4,947 chars (~1.2k tokens), interactive 5,578 (~1.4k tokens). Other models: 4,680–10,062
+([12](12-prompts-by-model.md)).
 
 ### Lines seen in a live session but not in the capture
 

@@ -1,11 +1,11 @@
 ---
 name: claude-prompts
-description: Knowledge base on how Claude Code builds what the model receives — system prompt sections, tool definitions, deferred tools, agents and subagent prompts, skills and slash commands, CLAUDE.md and other injected context, and the CLI flags that change them (--system-prompt, --append-system-prompt, --tools, --bare, --setting-sources…). Use when answering questions about Claude Code's prompts, tools, agents, skills or flags, or when writing a custom or minimal system prompt for Claude Code agents. Backed by captured requests from Claude Code 2.1.357 and the Piebald prompt catalog.
+description: Knowledge base on how Claude Code builds what the model receives — system prompt sections, tool definitions, deferred tools, agents and subagent prompts, skills and slash commands, CLAUDE.md and other injected context, the CLI flags that change them (--system-prompt, --append-system-prompt, --tools, --bare, --setting-sources…), and how all of it differs between -p and interactive mode and between models (Opus, Sonnet, Haiku, Fable). Use when answering questions about Claude Code's prompts, tools, agents, skills or flags, or when writing a custom or minimal system prompt for Claude Code agents. Backed by captured requests from Claude Code 2.1.357 and the Piebald prompt catalog.
 ---
 
 # Claude Code prompt knowledge
 
-Measured on **Claude Code 2.1.357** (captured 2026-12-23, `claude-opus-5-5`, macOS). Docs are in `docs/` and the
+Measured on **Claude Code 2.1.357** (captured 2026-12-23, `claude-opus-5-5` plus five other models, macOS). Docs are in `docs/` and the
 redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 
 ## Key facts
@@ -28,6 +28,10 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 11. `-p` vs interactive: nothing tells a `-p` model it is non-interactive. `AskUserQuestion`, plan-mode tools and
     `EndConversation` are simply absent. The prompt still says "confirm first" / "ask the user", and in plan mode
     "Ask the user with AskUserQuestion", which is impossible in `-p`.
+12. The main prompt differs by **model**: same flags, only `--model` changed, up to ~4.5k chars apart. Opus 5.6 and
+    Sonnet 5.6 lose the "confirm first" sentence and gain image/video rules. Haiku 5.5 gets "finish the request"
+    guidance. Fable 5.2 gets its identity, "Finishing work" and memory-notes sections. Tools and context don't change.
+    There is no Haiku 5.6. The catalog has most of this text but not which model gets it.
 
 ## Where to look
 
@@ -44,7 +48,8 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 | How is the Piebald catalog organised? How does this fork stay in sync? | [docs/09-this-repo.md](docs/09-this-repo.md) |
 | How to re-capture after a Claude Code update | [docs/10-capture-method.md](docs/10-capture-method.md) |
 | What differs in `-p` (headless/SDK) vs interactive? AskUserQuestion, plan mode, background runs | [docs/11-print-vs-interactive.md](docs/11-print-vs-interactive.md) |
-| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), [modes.md](evidence/2.1.357/modes.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
+| Is the prompt different for Opus 5.5 / 5.6, Sonnet, Haiku, Fable? Effort per model? | [docs/12-prompts-by-model.md](docs/12-prompts-by-model.md) |
+| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), [modes.md](evidence/2.1.357/modes.md), [models.md](evidence/2.1.357/models.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
 
 ## Rules when answering from this skill
 

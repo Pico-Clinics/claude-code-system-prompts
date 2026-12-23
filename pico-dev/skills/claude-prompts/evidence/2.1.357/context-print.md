@@ -197,7 +197,7 @@ Contents of ~/Projects/claude-code-system-prompts/CLAUDE.md (project instruction
 <CLAUDE_MD: 1,626 chars>
 ```
 
-### `user-context` — 1,333 chars (~0.3k tokens)
+### `user-context` — 1,648 chars (~0.4k tokens)
 
 ```text
 As you answer the user's questions, you can use the following context:
@@ -213,14 +213,19 @@ Main branch (you will usually use this for PRs): main
 Git user: <GIT_USER>
 
 Status:
-?? pico-dev/
+ M pico-dev/scripts/capture.py
+ M pico-dev/skills/claude-prompts/evidence/2.1.357/context-interactive.md
+ M pico-dev/skills/claude-prompts/evidence/2.1.357/context-print.md
+ M pico-dev/skills/claude-prompts/evidence/2.1.357/matrix.md
+ M pico-dev/skills/claude-prompts/evidence/2.1.357/modes.md
+?? pico-dev/skills/claude-prompts/evidence/2.1.357/models.md
 
 Recent commits:
+3159632 Document every -p vs interactive difference in the request
+a0e2640 Add claude-prompts knowledge skill and request capture tool
 7d96f5b Say who gets the Claude Code 2.1.352 and 2.1.353 prompt changes (#47)
 404b090 List every Claude Code prompt change found in 2.1.354 (#46)
 b0d3ae1 Recover 146 missing Claude Code prompt pages and complete the memory exclusions (#44)
-aa1e01c Document selected Claude Code prompt changes in 2.1.351 through 2.1.354 (#45)
-0dae322 Add 22 Claude Code prompt pages and correct three Steward templates
 
 Claude Code attached this context automatically; it isn't part of the user's message. It describes the user's own account and workspace, so they don't need it reported back.
 ```

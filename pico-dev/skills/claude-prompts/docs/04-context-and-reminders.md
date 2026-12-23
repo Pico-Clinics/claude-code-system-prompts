@@ -15,7 +15,7 @@ Everything below survives `--system-prompt`. It travels in `messages[]`: a mid-c
 | `agent-types` | 8,088 / 9,261 | "Available agent types for the Agent tool:", one line per agent, including **plugin agents** (pr-review-toolkit alone adds ~6k with examples) | no Agent tool | header live; see [agent-usage] |
 | `agent-parallel-note` | 133 | "When you launch multiple agents for independent work, send them in a single message" | no Agent tool | live only |
 | `mcp-instructions` | 3,800 / — | "# MCP Server Instructions": each server's own instructions | `--strict-mcp-config`; excluding `user` from `--setting-sources` | live only (server-authored text) |
-| `skills` | 19,099 / 20,075 | "The following skills are available for use with the Skill tool": name + description per skill (bundled, user, project, plugin, MCP-served) | `--disable-slash-commands`; no Skill tool | live only |
+| `skills` | 19,099 / 20,243 | "The following skills are available for use with the Skill tool": name + description per skill (bundled, user, project, plugin, MCP-served) | `--disable-slash-commands`; no Skill tool | live only |
 | `permission-mode` | — / 919 when present | "While auto mode is active: …" / "While bypass permissions mode is active: …" | depends on the session's permission mode | live only |
 | `date` | 27 | "Today's date is YYYY-MM-DD." | `--bare` | live only |
 
@@ -26,7 +26,7 @@ The **skills list is the largest single part**: about 4.8k tokens, more than thr
 | Part | Chars | What it says | Removed by | Repo source |
 |---|---|---|---|---|
 | `claude-md` | 3,156 | Header "Codebase and user instructions are shown below… OVERRIDE any default behavior", then one "Contents of `<path>` (`<label>`):" block per CLAUDE.md file | `--setting-sources ""`, `--bare` | [codebase-header] |
-| `user-context` | 1,333 | "As you answer the user's questions, you can use the following context:" + `# userEmail` + `# gitStatus`, closing with "Claude Code attached this context automatically…" | git status: `--system-prompt` in **`-p` only**; whole block: `--bare` | [session-context], [question-context], [git-status] |
+| `user-context` | 1,648 (varies with git status) | "As you answer the user's questions, you can use the following context:" + `# userEmail` + `# gitStatus`, closing with "Claude Code attached this context automatically…" | git status: `--system-prompt` in **`-p` only**; whole block: `--bare` | [session-context], [question-context], [git-status] |
 | `attribution` | 542 | "Attribution for git commits and pull requests…": the `Co-Authored-By` and PR footer lines | `--bare` | live only |
 
 ### CLAUDE.md loading by `--setting-sources` (measured, `-p`)

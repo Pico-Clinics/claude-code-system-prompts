@@ -7,7 +7,11 @@ catalog lags behind.
 ## How it works
 
 1. Starts a stub HTTP server on `127.0.0.1:<free port>`.
-2. Runs `claude` with `ANTHROPIC_BASE_URL` pointing at the stub, once per scenario, prompt `hi`, pinned `--model`.
+2. Runs `claude` with `ANTHROPIC_BASE_URL` pointing at the stub, once per scenario, prompt `hi`, pinned `--model`
+   (`claude-opus-5-5` unless `run --model` says otherwise; the `*-model-*` scenarios set their own).
+   - All `-p` scenarios run first, then one discarded interactive warm-up session, then the interactive scenarios.
+     In 2.1.357 the first interactive session after a `-p` run lacked feature-gated text that every later session
+     had: the Easel chart line in `system[2]` and one sentence of the `code-review` skill description.
    - `-p` scenarios add `--no-session-persistence` (that flag works only with `-p`).
    - `print-stream-json` sends the prompt as a stream-json message on stdin instead of as an argument.
    - Interactive scenarios run under a pseudo-terminal (`script -q /dev/null claude …`). They are stopped once requests
@@ -16,13 +20,16 @@ catalog lags behind.
    `user-agent`, `x-app`), then answers HTTP 400. Auth headers are never written, and nothing reaches Anthropic.
 4. `summarize` picks the **first** request carrying the user's `hi`. It skips the interactive quota probe, the retries
    and the flattened fallback ([01](01-request-anatomy.md)). It then writes redacted Markdown into
-   `evidence/<version>/`, including `modes.md`, a generated `-p` vs interactive diff.
+   `evidence/<version>/`, including `modes.md` (`-p` vs interactive) and `models.md` (per-model diff,
+   [12](12-prompts-by-model.md)).
+5. A difference seen in only one capture may be start-up timing (feature flags, MCP servers still connecting).
+   Re-run that scenario before you trust it.
 
 ## Commands (from the source repo root)
 
 ```bash
-python3 -I pico-dev/scripts/capture.py scenarios                       # list the 23 scenarios
-python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~1.5 min); raw → pico-dev/.captures/<ver>/
+python3 -I pico-dev/scripts/capture.py scenarios                       # list the 33 scenarios
+python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~2 min); raw → pico-dev/.captures/<ver>/
 python3 -I pico-dev/scripts/capture.py run --scenario print-default    # one scenario (repeatable)
 python3 -I pico-dev/scripts/capture.py summarize                       # redacted evidence → skills/claude-prompts/evidence/<ver>/
 python3 -I pico-dev/scripts/capture.py check-leaks pico-dev            # scan for emails, UUIDs, home paths, username

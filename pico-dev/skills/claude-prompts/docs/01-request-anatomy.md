@@ -23,10 +23,10 @@ POST /v1/messages
 |---|---|---|---|
 | `system[0]` billing header | 74 | 70 | No |
 | `system[1]` identity | 62 | 57 | No |
-| `system[2]` main prompt | 4,947 (~1.2k tok) | 5,449 (~1.4k tok) | **Yes** |
+| `system[2]` main prompt | 4,947 (~1.2k tok) | 5,578 (~1.4k tok) | **Yes** |
 | `tools[]` up front | 13 tools · 30,784 | 12 tools · 28,792 | No |
-| System turn | ~33k (skills list alone 19,099) | ~31.5k | No |
-| Reminders in first user message | 5,031 | 5,031 | Only git status, and only in `-p` |
+| System turn | ~33k (skills list alone 19,099) | ~31.7k | No |
+| Reminders in first user message | 5,346 | 5,346 | Only git status, and only in `-p` |
 
 So the default system prompt is **about 7% of what is sent before the user's first word**. For every `-p` vs
 interactive difference (tools, plan mode, background runs) see [11](11-print-vs-interactive.md).
@@ -63,7 +63,7 @@ Details per part: [02 system prompt](02-system-prompt.md), [03 tools](03-tools.m
 |---|---|---|
 | `max_tokens` | 128000 | |
 | `thinking` | `{"type": "adaptive", "display": "omitted"}` (`-p`) / `"updates"` (interactive) | |
-| `output_config.effort` | `high` | From `modelSettings.<model>.effortLevel` in settings; a parent session's `CLAUDE_EFFORT` overrides it |
+| `output_config.effort` | `xhigh` | This machine's `modelSettings.claude-opus-5-5.effortLevel`. Models with no entry got `medium`, and so did every model with no settings files. A parent session's `CLAUDE_EFFORT` overrides it ([12](12-prompts-by-model.md)) |
 | `context_management` | `clear_thinking_20251015`, `keep: all` | |
 | `stream` | `true` | |
 | `metadata.user_id` | JSON string: device id, account uuid, session id, entrypoint | Redacted in evidence |

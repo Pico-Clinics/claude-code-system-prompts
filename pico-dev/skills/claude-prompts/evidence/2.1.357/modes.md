@@ -8,7 +8,7 @@ Generated from the first request of `print-default` and `interactive-default` (p
 |---|---|---|
 | Billing header | x-anthropic-billing-header: cc_version=2.1.357.b80; cc_entrypoint=sdk-cli; | x-anthropic-billing-header: cc_version=2.1.357.b80; cc_entrypoint=cli; |
 | Identity line (`system[1]`) | You are a Claude agent, built on Anthropic's Claude Agent SDK. | You are Claude Code, Anthropic's official CLI for Claude. |
-| Main prompt (`system[2]`) chars | 4,947 | 5,449 |
+| Main prompt (`system[2]`) chars | 4,947 | 5,578 |
 | Tools up front, only in this mode | `mcp__context7__query-docs`, `mcp__context7__resolve-library-id` | `AskUserQuestion` |
 | Deferred tools, only in this mode | `ListMcpResourcesTool`, `ReadMcpResourceDirTool`, `ReadMcpResourceTool`, `mcp__claude_ai_Claude_Docs__create`, `mcp__claude_ai_Claude_Docs__delete`, `mcp__claude_ai_Claude_Docs__export`, `mcp__claude_ai_Claude_Docs__query`, `mcp__claude_ai_Claude_Docs__read` | `EndConversation`, `EnterPlanMode`, `ExitPlanMode` |
 | Skills listed, only in this mode | — | `computer-use`, `ship-local (ship)`, `steward` |
@@ -39,7 +39,11 @@ Where the request text names `AskUserQuestion` (besides the tool's own definitio
  # Session-specific guidance
 + - If you need the user to run a shell command themselves (e.g., an interactive login like `gcloud auth login`), suggest they type `! <command>` in the prompt — the `!` prefix runs the command in this session so its output lands directly in the conversation.
   - When the user types `/<skill-name>`, invoke it via Skill. Only use skills listed in the user-invocable skills section — don't guess.
-@@ -33 +34,3 @@
+@@ -26,2 +27,3 @@
+  - Fast mode for Claude Code gives faster output on this session's model if it supports fast mode, and otherwise switches the session to Claude Opus. It can be toggled with /fast.
++If a tool named mcp__easel__chart is available, call it when numbers over time or across categories would be clearer as a chart.
+ 
+@@ -33 +35,3 @@
  Do build original games, games in a genre or with similar mechanics, and games from the user's own designs and assets. Don't build a recreation of a specific existing game (its name, characters, art, music, levels or look), even if it is renamed or called original.
 +
 +EndConversation (deferred tool): for sustained user abuse directed at the assistant, after a warning, or when the user asks to end the conversation permanently. Load the full guidance via ToolSearch("select:EndConversation") before using it.
@@ -99,7 +103,7 @@ Where the request text names `AskUserQuestion` (besides the tool's own definitio
 | `agent-types` | differs (8,088 vs 9,261 chars) |
 | `agent-parallel-note` | identical |
 | `mcp-instructions` | only `-p` |
-| `skills` | differs (19,099 vs 20,075 chars) |
+| `skills` | differs (19,099 vs 20,243 chars) |
 | `date` | identical |
 | `claude-md` | identical |
 | `user-context` | identical |
@@ -133,8 +137,8 @@ Where the request text names `AskUserQuestion` (besides the tool's own definitio
 
 ## Plan mode (`--permission-mode plan`)
 
-- `-p`: plan-mode note 2,076 chars; mentions AskUserQuestion: yes (tool absent); mentions ExitPlanMode: no (tool absent)
-- interactive: plan-mode note 2,511 chars; mentions AskUserQuestion: yes (tool up front); mentions ExitPlanMode: yes (tool deferred)
+- `-p`: plan-mode note 2,016 chars; mentions AskUserQuestion: yes (tool absent); mentions ExitPlanMode: no (tool absent)
+- interactive: plan-mode note 2,455 chars; mentions AskUserQuestion: yes (tool up front); mentions ExitPlanMode: yes (tool deferred)
 
 Plan-mode note, `-p` → interactive:
 

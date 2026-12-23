@@ -12,14 +12,13 @@ is non-interactive**. The model learns it only from what is missing: no `AskUser
 |---|---|---|
 | Identity line (`system[1]`) | "You are a Claude agent, built on Anthropic's Claude Agent SDK." | "You are Claude Code, Anthropic's official CLI for Claude." |
 | Billing header | `cc_entrypoint=sdk-cli` | `cc_entrypoint=cli` |
-| Main prompt (`system[2]`) | 4,947 chars | 5,449 chars: adds the `! <command>` bullet and the `EndConversation` note |
+| Main prompt (`system[2]`) | 4,947 chars | 5,578 chars: adds the `! <command>` bullet, the Easel chart line and the `EndConversation` note |
 | **`AskUserQuestion`** | **absent**: not up front, not deferred, never named | up front |
 | `EnterPlanMode`, `ExitPlanMode` | absent | deferred |
 | `EndConversation` | absent | deferred |
 | `Agent` tool | has a `run_in_background` parameter: background by default, `false` "only when your very next action depends on the result" | no such parameter: subagents always run in the background and you are notified |
 | `Bash` background runs | `timeout` limits a background run (default 10 min, 30 min with `stream-json`; max 2 h), then it is stopped | "You will be notified when it exits — do not poll its output file" |
 | Skills listed | — | `computer-use`, `ship`, `steward` only here |
-| `code-review` skill description | one extra sentence (nits and pre-existing bugs left out on Fable / Opus 5.5+) | shorter |
 | Agent types | — | `claude-code-guide` only here |
 | `thinking.display` | `omitted` | `updates` (+ `thinking-display-updates` beta) |
 | Git status with `--system-prompt` | dropped | kept |
@@ -41,7 +40,7 @@ cache layout.
 
 ## Plan mode in `-p`
 
-`--permission-mode plan` works in `-p`. It adds a plan-mode note to the system turn (2,076 chars; interactive 2,511),
+`--permission-mode plan` works in `-p`. It adds a plan-mode note to the system turn (2,016 chars; interactive 2,455),
 and it does **not** change `system[2]` or the tool list.
 
 - Shared text: read-only rule, plan file path, "Explore the code before you plan", "Ask the user with AskUserQuestion…",

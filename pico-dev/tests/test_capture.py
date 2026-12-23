@@ -178,7 +178,8 @@ class SummarizeTests(unittest.TestCase):
 
     def test_writes_all_files_without_leaks(self) -> None:
         files = self.summarize()
-        self.assertEqual(set(files), {"matrix.md", "modes.md", "system-prompt-print.md", "system-prompt-interactive.md",
+        self.assertEqual(set(files), {"matrix.md", "modes.md", "models.md", "system-prompt-print.md",
+                                      "system-prompt-interactive.md",
                                       "context-print.md", "context-interactive.md", "tools-print.md",
                                       "tools-interactive.md"})
         for name, text in files.items():
@@ -219,6 +220,55 @@ class ModesTests(unittest.TestCase):
 
     def test_split_parts_recognises_plan_mode(self) -> None:
         self.assertEqual([p.key for p in cap.split_parts(self.PLAN)], ["plan-mode"])
+
+
+class ModelsTests(unittest.TestCase):
+    SHARED = "You are an agent working with the user.\n\n# Harness\n - bullet"
+    CONFIRM = "For actions that are hard to reverse, confirm first."
+    EXTRA = "The training of this model included measures to limit a narrow set of capabilities."
+
+    def req(self, model: str, *paras: str) -> "cap.Request":
+        body = request(model=model)
+        body["system"][2]["text"] = "\n" + "\n\n".join((self.SHARED,) + paras) + "\n"
+        return cap.Request(body, {"anthropic-beta": "a,b" if model.endswith("5-5") else "a"})
+
+    def runs(self, interactive_extra: tuple[str, ...] | None = None) -> dict:
+        new = ("claude-opus-5-6", self.EXTRA)
+        return {"print-default": [self.req("claude-opus-5-5", self.CONFIRM)],
+                "print-model-opus-5-6": [self.req(*new)],
+                "interactive-default": [self.req("claude-opus-5-5", self.CONFIRM)],
+                "interactive-model-opus-5-6": [self.req(new[0], *(interactive_extra or new[1:]))]}
+
+    def test_marks_which_model_gets_each_paragraph(self) -> None:
+        text = cap.render_models("9.9.9", self.runs())
+        self.assertRegex(text, r"\| P1 \| For actions that are hard to reverse, confirm first\. \| \d+ \| ✓ \|  \|")
+        self.assertRegex(text, r"\| P2 \| The training of this model .* \|  \| ✓ \|")
+        self.assertNotIn("You are an agent working with the user.", text.split("## Full text")[1])
+        self.assertIn("only baseline: `b`", text)
+        self.assertIn("| `claude-opus-5-6` | P2 / P2 | P1 / P1 | yes |", text)
+
+    def test_flags_a_change_seen_in_one_mode_only(self) -> None:
+        text = cap.render_models("9.9.9", self.runs(interactive_extra=(self.CONFIRM, self.EXTRA)))
+        self.assertIn("| `claude-opus-5-6` | P2 / P2 | P1 / — | no |", text)
+
+    def test_needs_a_baseline_and_a_model_capture(self) -> None:
+        self.assertIn("_Needs", cap.render_models("9.9.9", {"print-default": self.runs()["print-default"]}))
+
+    def test_catalog_source_whole_partial_and_missing(self) -> None:
+        page = ("The first sentence is long enough to count for matching. "
+                "The second sentence is also long enough to count here.")
+        corpus = {"a.md": cap._norm("Unrelated text only."), "b.md": cap._norm(page)}
+        self.assertEqual(cap.catalog_source(page, corpus), "`b.md`")
+        changed = "The first sentence is long enough to count for matching. A brand new sentence for this model only."
+        self.assertEqual(cap.catalog_source(changed, corpus), "`b.md` (1 of 2 sentences)")
+        self.assertEqual(cap.catalog_source("Nothing like this appears anywhere in the corpus.", corpus),
+                         "not in catalog")
+
+    def test_model_scenarios_pin_their_model(self) -> None:
+        models = {s.name: s.model for s in cap.scenarios(Path("f")) if s.model}
+        self.assertEqual(len(models), 2 * len(cap.MODELS))
+        self.assertEqual(models["print-model-haiku-5-5"], "claude-haiku-5-5")
+        self.assertEqual(models["interactive-model-fable-5-2"], "claude-fable-5-2")
 
 
 class SkillIntegrityTests(unittest.TestCase):

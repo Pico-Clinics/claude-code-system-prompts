@@ -14,7 +14,7 @@ x-anthropic-billing-header: cc_version=2.1.357.b80; cc_entrypoint=cli;
 You are Claude Code, Anthropic's official CLI for Claude.
 ```
 
-## `system[2]` — 5,449 chars (~1.4k tokens), cache_control `{"type": "ephemeral", "ttl": "1h"}`
+## `system[2]` — 5,578 chars (~1.4k tokens), cache_control `{"type": "ephemeral", "ttl": "1h"}`
 
 ```text
 
@@ -44,6 +44,7 @@ You must treat information you learn about the user and their project as private
  - The most recent Claude models are the Claude 5 family. Model IDs — Fable 5.2: 'claude-fable-5-2', Opus 5.6: 'claude-opus-5-6', Sonnet 5.6: 'claude-sonnet-5-6', Haiku 5.5: 'claude-haiku-5-5'. When building AI applications, default to the latest and most capable Claude models.
  - Claude Code is available as a CLI in the terminal, desktop app (Mac/Windows), web app (claude.ai/code), and IDE extensions (VS Code, JetBrains).
  - Fast mode for Claude Code gives faster output on this session's model if it supports fast mode, and otherwise switches the session to Claude Opus. It can be toggled with /fast.
+If a tool named mcp__easel__chart is available, call it when numbers over time or across categories would be clearer as a chart.
 
 # Context management
 When the conversation grows long, some or all of the current context is summarized; the summary, along with any remaining unsummarized context, is provided in the next context window so work can continue — you don't need to wrap up early or hand off mid-task.
@@ -73,7 +74,11 @@ Unified diffs against `interactive-default` (identity block and main prompt). Sc
  # Session-specific guidance
 - - If you need the user to run a shell command themselves (e.g., an interactive login like `gcloud auth login`), suggest they type `! <command>` in the prompt — the `!` prefix runs the command in this session so its output lands directly in the conversation.
   - When the user types `/<skill-name>`, invoke it via Skill. Only use skills listed in the user-invocable skills section — don't guess.
-@@ -34,3 +33 @@
+@@ -27,3 +26,2 @@
+  - Fast mode for Claude Code gives faster output on this session's model if it supports fast mode, and otherwise switches the session to Claude Opus. It can be toggled with /fast.
+-If a tool named mcp__easel__chart is available, call it when numbers over time or across categories would be clearer as a chart.
+ 
+@@ -35,3 +33 @@
  Do build original games, games in a genre or with similar mechanics, and games from the user's own designs and assets. Don't build a recreation of a specific existing game (its name, characters, art, music, levels or look), even if it is renamed or called original.
 -
 -EndConversation (deferred tool): for sustained user abuse directed at the assistant, after a warning, or when the user asks to end the conversation permanently. Load the full guidance via ToolSearch("select:EndConversation") before using it.
@@ -84,11 +89,7 @@ Unified diffs against `interactive-default` (identity block and main prompt). Sc
 ```text
 --- main prompt
 +++ interactive-append
-@@ -27,2 +27,3 @@
-  - Fast mode for Claude Code gives faster output on this session's model if it supports fast mode, and otherwise switches the session to Claude Opus. It can be toggled with /fast.
-+If a tool named mcp__easel__chart is available, call it when numbers over time or across categories would be clearer as a chart.
- 
-@@ -36 +37,3 @@
+@@ -37 +37,3 @@
  EndConversation (deferred tool): for sustained user abuse directed at the assistant, after a warning, or when the user asks to end the conversation permanently. Load the full guidance via ToolSearch("select:EndConversation") before using it.
 +
 +PICO-APPENDED-TEXT
