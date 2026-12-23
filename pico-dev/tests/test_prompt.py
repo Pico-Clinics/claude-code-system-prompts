@@ -338,6 +338,44 @@ class LauncherTests(unittest.TestCase):
             with self.subTest(args):
                 self.assertEqual(self.launch(LAUNCHER, *args)[2:], args)
 
+    def test_agent_warns_once_and_still_runs(self) -> None:
+        for args, file in ((["--agent", "reviewer"], "general.md"), (["--agent=reviewer"], "general.md"),
+                           (["-p", "--agent", "Explore", "hi"], "print.md")):
+            with self.subTest(args):
+                r = self.run_launcher(LAUNCHER, *args)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+                self.assertIn(f"--agent: {file} replaces the agent's own prompt", r.stderr)
+                self.assertIn("native main prompt", r.stderr)  # built-ins have no prompt of their own to restore
+                self.assertEqual(self.recorded()[2:], args)
+
+    def test_repeated_agent_warns_once(self) -> None:
+        args = ["--agent", "a", "--agent", "b"]
+        r = self.run_launcher(LAUNCHER, *args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+        self.assertEqual(r.stderr.count("replaces the agent's own prompt"), 1, r.stderr)
+        self.assertEqual(self.recorded()[2:], args)
+
+    def test_agent_with_system_prompt_is_refused_without_the_agent_warning(self) -> None:
+        err = self.refused(LAUNCHER, "--agent", "x", "--system-prompt", "y", code=2)
+        self.assertIn("--system-prompt: claude-pico sets the system prompt itself", err)
+        self.assertNotIn("--agent", err)
+
+    def test_another_version_and_agent_warn_once_each_and_still_run(self) -> None:
+        args = ["--agent", "reviewer"]
+        r = self.run_launcher(LAUNCHER, *args, FAKE_CLAUDE_VERSION="9.9.9")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stderr.splitlines()
+        self.assertEqual(len(lines), 2, r.stderr)
+        self.assertEqual(sum("replaces the agent's own prompt" in line for line in lines), 1, r.stderr)
+        self.assertEqual(sum("installed 9.9.9" in line for line in lines), 1, r.stderr)
+        self.assertEqual(self.recorded()[2:], args)
+
+    def test_agents_without_agent_is_silent(self) -> None:
+        r = self.run_launcher(LAUNCHER, "--agents", '{"x": {"description": "d", "prompt": "p"}}')
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
     def test_the_reviewed_version_is_silent(self) -> None:
         r = self.run_launcher(LAUNCHER, "--model", "opus")
         self.assertEqual((r.returncode, r.stderr), (0, ""))

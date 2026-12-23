@@ -28,7 +28,7 @@ tracked changes and one untracked file). On models other than Opus 5.5 the Syste
 
 | Flag | What changed (measured) | Docs say |
 |---|---|---|
-| `--system-prompt TEXT` / `--system-prompt-file F` | `system[2]` = your text. Identity line, tools, system turn and CLAUDE.md unchanged. Git status dropped **in `-p` only**; interactive kept it | "Replacing drops all of the default prompt, including tool guidance and safety instructions" ([cli-sp]); headless runs start without the git status snapshot ([headless]) |
+| `--system-prompt TEXT` / `--system-prompt-file F` | `system[2]` = your text. Identity line, tools, system turn and CLAUDE.md unchanged. Git status dropped **in `-p` only**; interactive kept it. With auto-memory on, its `# Memory` section goes with `system[2]` but the `MEMORY.md` reminder stays ([14](14-auto-memory.md)) | "Replacing drops all of the default prompt, including tool guidance and safety instructions" ([cli-sp]); headless runs start without the git status snapshot ([headless]) |
 | `--append-system-prompt TEXT` | Appended to `system[2]` after a blank line. In `-p` the identity line becomes "…official CLI for Claude, running within the Claude Agent SDK." | Works in both modes; can be combined with `--system-prompt` ([cli-sp]) |
 | `--system-prompt X --append-system-prompt Y` | `system[2]` = `X\n\nY` | "pass `--append-system-prompt` … together with `--system-prompt`" ([cli-sp]) |
 | `--tools "Bash,Read,Edit"` | `-p`: only those built-ins. Interactive (`interactive-trimmed`) also kept `EndConversation` up front. Without ToolSearch nothing is deferred, so all MCP tools load in full. Agent list, skills list and skill bullet gone | Built-in tool availability; doesn't affect MCP tools ([cli-ref]) |
@@ -42,7 +42,7 @@ tracked changes and one untracked file). On models other than Opus 5.5 the Syste
 | `--permission-mode bypassPermissions` / `auto` / others | `auto` adds a 139-char note on every model (592 on Opus 5.5 / 5.6, with a "use Bash" paragraph). `bypassPermissions` adds that paragraph as its whole note (493) on Opus 5.5 / 5.6 only, nothing on the others. On Opus 5.5 / 5.6 both also drop the Bash tool's "avoid `cat`/`sed`" bullet. `manual`, `acceptEdits`, `dontAsk` added nothing (captured on Opus 5.5 only). A running stream-json session can switch with `set_permission_mode`: plan notes are appended; a switch into bypass needs `--allow-dangerously-skip-permissions` and appends the bypass note, with the tools unchanged ([13](13-permission-modes.md)) | `--permission-mode` choices (`claude --help`) |
 | `--permission-prompts none` (`-p`) | Identical request: it changes who answers permission prompts, not the prompt | `claude --help` |
 | `-p --input-format stream-json` | Same prompt and context as plain `-p`, except: Bash's default background timeout is 30 min (not 10), and `thinking.display` is `updates` (not `omitted`) with the `thinking-display-updates-2026-08-18` beta | [headless] |
-| `--agents JSON` | Adds custom subagents (not captured) | [subagents-doc] |
+| `--agents JSON` + `--agent NAME` | The session runs as that agent. A custom agent's prompt becomes `system[2]`, the same request `--system-prompt` sends, but the agent also lists itself among the agent types. A `tools` list narrows the tools, while MCP instructions stay. `--system-prompt(-file)` replaces the agent's prompt. A built-in (`Explore`, `Plan`) changes only the tools ([15](15-agent-as-main-session.md)) | "replaces the default Claude Code system prompt entirely, the same way `--system-prompt` does" ([subagents-doc]) |
 
 The **identity line** (`system[1]`) cannot be removed by any flag ([01](01-request-anatomy.md)).
 
@@ -53,6 +53,8 @@ The **identity line** (`system[1]`) cannot be removed by any flag ([01](01-reque
   your user settings, so pass what still matters explicitly: `--model`, `--permission-mode`, and `--effort` (effort
   fell back to `medium`). Auto-memory turns on without user settings, but its `# Memory` section is part of
   `system[2]`, which `--system-prompt` replaces, so it isn't sent (`print-trimmed`'s main prompt is the 25-char marker).
+  A non-empty `MEMORY.md` would still arrive as a reminder (inferred from `print-memory-system-prompt-file`,
+  [14](14-auto-memory.md)). The captured repo's memory folder was empty.
 - **Keep your settings and CLAUDE.md but cut noise**: `--system-prompt-file p.md --disable-slash-commands
   --strict-mcp-config`, mostly tools and the agent list. Not captured as one scenario; estimated from the
   `print-system-prompt`, `print-strict-mcp` and `print-no-slash-commands` rows: system blocks 136 + tools 23,585 +
