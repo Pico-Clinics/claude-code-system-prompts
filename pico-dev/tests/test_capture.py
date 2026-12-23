@@ -174,6 +174,29 @@ def memory_body(*, section: bool = True, index: bool = True, subagent: bool = Fa
     return body
 
 
+AGENT_TYPES = "Available agent types for the Agent tool:\n- Explore: read-only (Tools: Read)\n- general-purpose: all"
+
+
+def agent_body(prompt: str = cap.AGENT_PROMPT, *, tools: tuple[str, ...] = ("Agent", "Bash", "Read", "Skill"),
+               agents: str = AGENT_TYPES, subagent: bool = False, user_text: str = "hi",
+               extra_user: tuple[str, ...] = ()) -> dict:
+    """A request of an --agent scenario: `prompt` as system[2], a system turn with the agent list, skills and MCP
+    instructions (each left out when its tool is), and the usual reminders."""
+    turn = ("# Environment\nYou have been invoked in the following environment: \n - Shell: bash\n\n"
+            + (agents + "\n\n" if "Agent" in tools else "")
+            + "# MCP Server Instructions\n\nThe following MCP servers have provided instructions:\n\n"
+            + "## docs\nUse it.\n\n"
+            + ("The following skills are available for use with the Skill tool:\n\n- simplify: Clean up.\n\n"
+               if "Skill" in tools else "") + "Today's date is 2026-01-01.")
+    body = request(user_text, system_turn=turn, reminders=REMINDERS if "Bash" in tools else REMINDERS[:2])
+    body["system"][2]["text"] = prompt
+    if subagent:
+        body["system"][0]["text"] += " cc_is_subagent=true;"
+    body["tools"] = [tool(n) for n in tools]
+    body["messages"][0]["content"] += [{"type": "text", "text": t} for t in extra_user]
+    return body
+
+
 @functools.cache
 def all_scenarios() -> dict[str, cap.Scenario]:
     return {s.name: s for s in cap.scenarios(Path("FILE"))}
@@ -302,6 +325,12 @@ def leaky_runs() -> dict[str, list[cap.Request]]:
         return body
     return {
         "print-memory": [req(with_memory(leaky_body()))],
+        "print-agent-baseline": [req(leaky_body(main_extra=cap.AGENT_PROMPT))],
+        "print-agent-custom": [req(leaky_body(main_extra=cap.AGENT_PROMPT))],
+        "print-agent-custom-as-subagent": [
+            req(leaky_body()),
+            req(agent_body(f"{cap.AGENT_PROMPT}\n\nNotes:\n- Work in {LEAK}.", subagent=True, user_text="Reply.",
+                           extra_user=(f"<command-message>simplify</command-message> for {LEAK}",)))],
         "print-memory-agent-fork": [req(with_memory(leaky_body())),
                                     req(with_memory(leaky_body(user_text="Reply with ok."), subagent=True))],
         "print-default": [req(probe_body()), req(leaky_body())],
@@ -555,6 +584,8 @@ class ScenarioTests(unittest.TestCase):
             "unknown permission mode": {"steps": (("mode", "yolo"),)},
             "reply neither text nor bash": {"steps": (("say", "hi"),), "replies": ("ls",)},
             "agent reply without a type": {"steps": (("say", "hi"),), "replies": ("agent:",)},
+            "sub: on a bash reply": {"steps": (("say", "hi"),), "replies": ("sub:bash:ls",)},
+            "unknown agent reply option": {"steps": (("say", "hi"),), "replies": ("agent:x:later",)},
             "unknown memory state": {"memory": "maybe"},
         }
         for label, kw in bad.items():
@@ -566,7 +597,9 @@ class ScenarioTests(unittest.TestCase):
         cap.Scenario("x", "interactive", ("--permission-mode", "plan"), "")
         steps = (("say", "hi"), ("send", "go"), ("tool_call", ""), ("result", ""),
                  *(("mode", m) for m in cap.MODES))
-        sc = cap.Scenario("x", "print", (), "", steps=steps, replies=("text", "bash:sleep 1", "agent:general-purpose"))
+        sc = cap.Scenario("x", "print", (), "", steps=steps,
+                          replies=("text", "bash:sleep 1", "agent:general-purpose", "agent:Explore:foreground",
+                                   "sub:agent:general-purpose:foreground"))
         self.assertEqual(sc.steps, steps)
         for memory in ("", "on", "off"):
             cap.Scenario("x", "interactive", (), "", memory=memory)
@@ -587,6 +620,35 @@ class ScenarioTests(unittest.TestCase):
                 self.assertEqual((sc.mode, sc.steps, sc.replies), ("print", (("say", "hi"),), (f"agent:{a}",)))
                 # --prompt-file runs exactly the scenarios whose names end in -system-prompt-file
                 self.assertEqual("--system-prompt-file" in sc.args, bool(x))
+
+    def test_agent_scenarios(self) -> None:
+        scs = all_scenarios()
+        customs = [n for n in scs if n.startswith("print-agent-custom") and n != "print-agent-custom-as-subagent"]
+        self.assertEqual(len(customs), 8)
+        for name in [*customs, "interactive-agent-custom"]:
+            with self.subTest(name):
+                args = list(scs[name].args)
+                definition = json.loads(args[args.index("--agents") + 1])[cap.AGENT_NAME]
+                self.assertEqual(definition["description"], "Capture probe agent")
+                self.assertTrue(contains(args, ["--agent", cap.AGENT_NAME]))
+        args = list(scs["print-agent-custom-system-prompt-file"].args)
+        self.assertTrue(contains(args, ["--system-prompt-file", "FILE"]))
+        for mode in ("print", "interactive"):
+            self.assertEqual(scs[f"{mode}-agent-baseline"].args, ("--system-prompt", cap.AGENT_PROMPT))
+        for name in ("Explore", "general-purpose", "Plan"):
+            self.assertEqual(scs[f"print-agent-{name.lower()}"].args, ("--agent", name))
+        sub = scs["print-agent-custom-as-subagent"]
+        self.assertNotIn("--agent", sub.args)
+        self.assertEqual(sub.replies, (f"agent:{cap.AGENT_NAME}:foreground",))
+        nested, off = scs["print-nested-agents"], scs["print-nested-agents-depth-1"]
+        self.assertEqual(len([r for r in nested.replies if r.startswith("sub:")]), 2)
+        self.assertEqual(dict(off.env), {cap.SPAWN_DEPTH: "1"})
+
+    def test_agents_arg_defines_the_probe_agent(self) -> None:
+        flag, value = cap.agents_arg(tools=["Read"], prompt="")
+        self.assertEqual(flag, "--agents")
+        self.assertEqual(json.loads(value), {cap.AGENT_NAME: {"description": "Capture probe agent", "prompt": "",
+                                                              "tools": ["Read"]}})
 
     def test_mode_run_name(self) -> None:
         self.assertEqual(cap.mode_run_name("plan"), "print-plan-mode")
@@ -624,6 +686,7 @@ class ScenarioTests(unittest.TestCase):
         cap.render_modes("9.9.9", runs)
         cap.render_matrix("9.9.9", "m", runs, scs)
         cap.render_memory("9.9.9", runs, scs)
+        cap.render_agents("9.9.9", runs, scs)
         for mode in ("print", "interactive"):
             cap.render_system("9.9.9", mode, runs)
             cap.render_context("9.9.9", mode, runs)
@@ -662,6 +725,32 @@ class StubTests(unittest.TestCase):
     def test_reply_message_matches_the_events(self) -> None:
         msg = cap.reply_message(cap.reply_events("claude-x", "bash:ls"))
         self.assertEqual((msg["stop_reason"], msg["content"][0]["input"]["command"]), ("tool_use", "ls"))
+
+    def test_sub_replies_go_only_to_a_subagents_first_request(self) -> None:
+        stub = cap._Stub()
+        self.addCleanup(stub.server_close)
+        fresh, later = agent_body(subagent=True), agent_body(subagent=True)
+        later["messages"] += [{"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+                              {"role": "user", "content": "go on"}]
+        stub.replies = ["sub:agent:Explore", "agent:general-purpose:foreground", "sub:agent:fork"]
+        self.assertEqual(stub.next_reply(request()), "agent:general-purpose:foreground")  # skips the sub: one
+        self.assertEqual(stub.next_reply(later), "text")  # a subagent's later request
+        self.assertEqual(stub.next_reply(fresh), "agent:Explore")
+        self.assertEqual(stub.next_reply(request()), "text")  # only sub: replies are left
+        self.assertEqual(stub.next_reply(side_call_body()), "text")
+        self.assertEqual(stub.next_reply(fresh), "agent:fork")
+        self.assertEqual(stub.next_reply(fresh), "text")
+
+    def test_subagent_body_reads_the_billing_header(self) -> None:
+        self.assertTrue(cap.subagent_body(agent_body(subagent=True)))
+        for body in (agent_body(), probe_body(), {}, {"system": [None]}, {"system": []}):
+            self.assertFalse(cap.subagent_body(body))
+
+    def test_foreground_agent_reply_waits_for_the_subagent(self) -> None:
+        fg = cap.reply_message(cap.reply_events("m", "agent:general-purpose:foreground"))["content"][0]["input"]
+        bg = cap.reply_message(cap.reply_events("m", "agent:general-purpose"))["content"][0]["input"]
+        self.assertEqual((fg["subagent_type"], fg["run_in_background"]), ("general-purpose", False))
+        self.assertNotIn("run_in_background", bg)
 
     def test_agent_reply_starts_that_subagent(self) -> None:
         msg = cap.reply_message(cap.reply_events("claude-x", "agent:Explore"))
@@ -1020,7 +1109,7 @@ class RunTests(unittest.TestCase):
         custom = self.tmp / "captures" / "custom" / "9.9.9"
         for name, args, sink in runs:
             with self.subTest(name):
-                self.assertEqual(args, ("--system-prompt-file", str(prompt.resolve())))
+                self.assertTrue(contains(list(args), ["--system-prompt-file", str(prompt.resolve())]), args)
                 self.assertEqual(sink, custom / name)
         # The marker prompt is not written, and there is no <version>/ folder for summarize to read.
         self.assertEqual(sorted(p.name for p in custom.iterdir()), sorted([*expected, "meta.json"]))
@@ -1181,6 +1270,13 @@ class RenderTests(unittest.TestCase):
         self.assertRegex(text, r"(?m)^\| `print-memory-system-prompt-file` \| "
                                r"`--system-prompt-file FILE --settings MEMORY` \|")
 
+    def test_matrix_shows_agents_json_as_a_placeholder(self) -> None:
+        scs = {n: all_scenarios()[n] for n in ("print-agent-custom", "print-agent-baseline")}
+        text = cap.render_matrix("9.9.9", "m", {n: [cap.Request(agent_body(), {})] for n in scs}, scs)
+        self.assertRegex(text, rf"(?m)^\| `print-agent-custom` \| `--agents JSON --agent {cap.AGENT_NAME}` \| .*"
+                               r"\| custom \(17\) \|")
+        self.assertNotIn('"description"', text)
+
     def test_matrix_lists_scenarios_not_captured_or_failed(self) -> None:
         scs = {n: all_scenarios()[n] for n in ("print-default", "print-append", "interactive-default", "print-bare")}
         main = cap.Request(request(), {})
@@ -1313,6 +1409,87 @@ class MemoryRenderTests(unittest.TestCase):
         self.assertEqual(cap.places(r, "absent"), [])
 
 
+class AgentRenderTests(unittest.TestCase):
+    NATIVE = "\nYou are an agent working with the user.\n\n# Harness\n - bullet"
+    PROBE = AGENT_TYPES + "\n- pico-probe: Capture probe agent"
+
+    def runs(self) -> dict[str, list[cap.Request]]:
+        def req(*args: Any, **kw: Any) -> cap.Request:
+            return cap.Request(agent_body(*args, **kw), {})
+        later = agent_body("SUB", subagent=True, user_text="Reply with the word ok.")
+        later["messages"].append({"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+        sub = {"subagent": True, "user_text": "Reply with the word ok."}
+        return {
+            "print-default": [req(self.NATIVE)],
+            "print-agent-baseline": [req()],
+            "print-agent-custom": [req(agents=self.PROBE)],
+            "print-agent-custom-tools": [req(tools=("Read", "Grep"))],
+            "print-agent-custom-skills": [req(agents=self.PROBE)],
+            "print-agent-explore": [req(self.NATIVE, tools=("Bash", "Read", "Skill"))],
+            "print-agent-custom-as-subagent": [
+                req(self.NATIVE),
+                req(f"{cap.AGENT_PROMPT}\n\nNotes:\n- Use absolute paths.", **sub,
+                    extra_user=("<command-message>simplify</command-message>", "Skill body."))],
+            "print-nested-agents": [req(self.NATIVE), req("SUB", **sub), cap.Request(later, {}), req("SUB", **sub),
+                                    req("SUB", **sub, tools=("Bash", "Read"))],
+            "print-nested-agents-depth-1": [req(self.NATIVE), req("SUB", **sub, tools=("Bash", "Read"))],
+        }
+
+    def rows(self, text: str, heading: str) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for line in section(text, heading).splitlines():
+            if line.startswith("| `"):
+                cells = [c.strip() for c in line.strip("|").split("|")]
+                out.setdefault(cells[0].strip("`"), []).append(cells)  # type: ignore[arg-type]
+        return out
+
+    def render(self, **kw: Any) -> str:
+        return cap.render_agents("9.9.9", self.runs(), all_scenarios(), **kw)
+
+    def test_session_table(self) -> None:
+        rows = {k: v[0] for k, v in self.rows(self.render(), "## The session as an agent").items()}
+        self.assertEqual(rows["print-agent-baseline"][1:4], [f"`{cap.AGENT_PROMPT}` (17)", "`claude-opus-5-5`", "4"])
+        custom = rows["print-agent-custom"]
+        self.assertEqual(custom[3], "4, same")
+        self.assertIn(f"`{cap.AGENT_NAME}`", custom[4])
+        restricted = rows["print-agent-custom-tools"]
+        self.assertEqual(restricted[3], "2: +Grep −Agent −Bash −Skill")
+        self.assertEqual((restricted[4], restricted[5]), ("—", "—"))
+        self.assertRegex(restricted[6], r"^0 · \d")  # MCP instructions without MCP tools
+        self.assertEqual(restricted[9], "no")  # no attribution reminder
+        self.assertTrue(rows["print-agent-explore"][1].startswith("native ("))
+        self.assertIn("not captured", rows["print-agent-plan"][1])
+
+    def test_differences_from_system_prompt(self) -> None:
+        text = section(self.render(), "## `--agent` against `--system-prompt`")
+        self.assertIn(f"- system turn `agent-types`: {len(self.PROBE):,} vs {len(AGENT_TYPES):,} chars; "
+                      f"+`{cap.AGENT_NAME}`", text)
+        self.assertIn("- `interactive`: not captured", text)
+
+    def test_preloaded_skills(self) -> None:
+        text = section(self.render(), "## Preloaded skills")
+        self.assertIn("`metadata` aside: nothing is preloaded", text)
+        self.assertIn("| 23 | Reply with the word ok. |", text)
+        self.assertIn("| 43 | <command-message>simplify</command-message> |", text)
+        self.assertIn(f"followed by {len('Notes:' + chr(10) + '- Use absolute paths.')} chars that Claude Code appends",
+                      text)
+        self.assertIn("Notes:\n- Use absolute paths.", text)
+
+    def test_nested_layers(self) -> None:
+        rows = self.rows(self.render(), "## Nested subagents")
+        nested = rows["print-nested-agents"]
+        self.assertEqual([r[2] for r in nested], ["main", "1", "2", "3"])  # the later request is not a layer
+        self.assertEqual([r[4] for r in nested], ["yes", "yes", "yes", "**no**"])
+        self.assertEqual(nested[0][1], "unset (3)")
+        self.assertEqual(nested[2][3], "same as layer 1 (3)")
+        off = rows["print-nested-agents-depth-1"]
+        self.assertEqual((off[1][1], off[1][4]), ("1", "**no**"))
+
+    def test_failed_runs_are_named(self) -> None:
+        text = self.render(statuses={"print-nested-agents": {"ok": False}, "print-agent-custom": {"ok": True}})
+        self.assertIn("Failed runs (see `matrix.md`): `print-nested-agents`.", text)
+
+
 class RedactionSweepTests(unittest.TestCase):
     """Personal data and bodies seeded everywhere a renderer reads; no rendered file may show any of it."""
 
@@ -1322,7 +1499,8 @@ class RedactionSweepTests(unittest.TestCase):
                  "modes.md": cap.render_modes("9.9.9", runs),
                  "models.md": cap.render_models("9.9.9", runs),
                  "permission-modes.md": cap.render_permission_modes("9.9.9", runs, scs),
-                 "memory.md": cap.render_memory("9.9.9", runs, scs)}
+                 "memory.md": cap.render_memory("9.9.9", runs, scs),
+                 "agents.md": cap.render_agents("9.9.9", runs, scs)}
         for mode in ("print", "interactive"):
             files[f"system-prompt-{mode}.md"] = cap.render_system("9.9.9", mode, runs)
             files[f"context-{mode}.md"] = cap.render_context("9.9.9", mode, runs)
@@ -1355,6 +1533,8 @@ class RedactionSweepTests(unittest.TestCase):
         self.assertIn(f"{cap.MEMORY_INDEX} ~/Projects/x <EMAIL> <UUID>", reminder)
         self.assertIn("<MEMORY_LINE:", reminder)
         self.assertIn("| subagent `fork` | same as main", files["memory.md"])
+        self.assertIn("- Work in ~/Projects/x <EMAIL> <UUID>.", files["agents.md"])
+        self.assertIn("<command-message>simplify</command-message> for ~/Projects/x <EMAIL> <UUID>", files["agents.md"])
         redacted = "Interactive adds ~/Projects/x <EMAIL> <UUID>."
         self.assertIn(redacted, section(files["modes.md"], "## Main prompt diff"))
         self.assertIn(redacted, section(files["system-prompt-interactive.md"], "### `print-default`"))
@@ -1393,6 +1573,7 @@ class SummarizeTests(unittest.TestCase):
     def test_writes_all_files_without_leaks(self) -> None:
         files = self.summarize()
         self.assertEqual(set(files), {"matrix.md", "modes.md", "models.md", "permission-modes.md", "memory.md",
+                                      "agents.md",
                                       "system-prompt-print.md",
                                       "system-prompt-interactive.md",
                                       "context-print.md", "context-interactive.md", "tools-print.md",
@@ -1454,7 +1635,7 @@ class SummarizeTests(unittest.TestCase):
                                   str(dest)], cwd=self.tmp, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(res.returncode, 0, res.stderr)
             outputs.append({p.name: p.read_bytes() for p in sorted((dest / "9.9.9").iterdir())})
-        self.assertEqual(len(outputs[0]), 11)
+        self.assertEqual(len(outputs[0]), 12)
         self.assertEqual(outputs[0], outputs[1])
 
 

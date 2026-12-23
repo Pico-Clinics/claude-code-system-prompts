@@ -51,8 +51,8 @@ catalog lags behind.
 ## Commands (from the source repo root)
 
 ```bash
-python3 -I pico-dev/scripts/capture.py scenarios                       # list the 68 scenarios
-python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~4 min); raw → pico-dev/.captures/<ver>/
+python3 -I pico-dev/scripts/capture.py scenarios                       # list the 85 scenarios
+python3 -I pico-dev/scripts/capture.py run                             # all scenarios (~5 min); raw → pico-dev/.captures/<ver>/
 python3 -I pico-dev/scripts/capture.py run --scenario print-default    # one scenario (repeatable)
 python3 -I pico-dev/scripts/capture.py summarize                       # redacted evidence → skills/claude-prompts/evidence/<ver>/
 python3 -I pico-dev/scripts/capture.py check-leaks pico-dev            # scan for personal data (below)

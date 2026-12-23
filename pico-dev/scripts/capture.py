@@ -3,9 +3,11 @@
 
 A stub server on 127.0.0.1 stands in for the Anthropic API (via ANTHROPIC_BASE_URL). It saves
 every request body `claude` POSTs and answers HTTP 400, so most runs end after the first request
-and its retries. In the stream-json step scenarios (`print-switch-*`, `print-memory-agent-*`) it
-replies instead (the text "ok", a scripted Bash call that `claude` runs locally, or an Agent call
-that starts a subagent), so the session reaches later turns. The `*-memory*` scenarios point
+and its retries. In the stream-json step scenarios (`print-switch-*`, `print-memory-agent-*`,
+`print-nested-agents*`) it replies instead (the text "ok", a scripted Bash call that `claude` runs
+locally, or an Agent call that starts a subagent, also from inside a subagent), so the session
+reaches later turns. The `print-agent-*` and `interactive-agent-*` scenarios run the whole session
+as an agent (`--agent`). The `*-memory*` scenarios point
 auto-memory at a seeded folder of their own (see seed_memory) and turn it on, or off in
 `*-memory-off`. No request body reaches
 Anthropic; Claude Code's own telemetry and feature-flag traffic is not redirected. Credentials are
@@ -61,6 +63,10 @@ DUMMY_KEY = "sk-ant-dummy-local-capture-only"
 MEMORY_INDEX = "PICO-MEMORY-INDEX-MARKER"  # the one line of the seeded MEMORY.md (memory scenarios)
 MEMORY_TOPIC = "PICO-MEMORY-TOPIC-MARKER"  # the topic file that line links to, which Claude reads only on demand
 SUBAGENTS = ("general-purpose", "Explore", "fork")  # the subagent types the print-memory-agent-* scenarios start
+AGENT_NAME = "pico-probe"  # the custom agent the *-agent-custom* scenarios define with --agents and run with --agent
+AGENT_PROMPT = "PICO-AGENT-PROMPT"  # its prompt
+SPAWN_DEPTH = "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"  # subagent layers allowed below the main conversation (default 3)
+REPLY_RE = re.compile(r"text|bash:.+|(?:sub:)?agent:[\w-]+(?::foreground)?")
 TRIM = ["--tools", "Bash,Read,Edit", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
 KEPT_HEADERS = ("anthropic-beta", "anthropic-version", "user-agent", "x-app")
 # Compared against the baseline model (`run --model`, default claude-opus-5-5) in models.md, and the columns of
@@ -94,8 +100,8 @@ class Scenario:
     stdin: str = ""  # print mode only: sent on stdin instead of the positional prompt
     model: str = ""  # overrides `run --model` for this scenario
     steps: tuple[tuple[str, str], ...] = ()  # print mode only: a stream-json session driven step by step (see SWITCH_*)
-    replies: tuple[str, ...] = ()  # with steps: the stub's replies to the main requests, in order ("bash:<cmd>",
-    # "agent:<subagent_type>"); then text
+    replies: tuple[str, ...] = ()  # with steps: the stub's scripted replies, in order, then text: "bash:<cmd>" or
+    # "agent:<subagent_type>[:foreground]" answer the main agent; "sub:agent:…" answers a subagent's first request
     memory: str = ""  # "on" / "off": auto-memory for this run, in a seeded folder of its own (see seed_memory)
 
     def __post_init__(self) -> None:
@@ -115,7 +121,7 @@ class Scenario:
             if kind == "mode" and value not in MODES:
                 raise bad(f"mode step {value!r} is not a --permission-mode choice")
         for reply in self.replies:
-            if reply != "text" and not reply.startswith("bash:") and not re.fullmatch(r"agent:[\w-]+", reply):
+            if not REPLY_RE.fullmatch(reply):
                 raise bad(f"reply {reply!r}")
 
 
@@ -172,6 +178,35 @@ def scenarios(prompt_file: Path) -> list[Scenario]:
                      f"{what}, auto-memory on; the stub's first reply starts a subagent (`{agent}`, stream-json)",
                      steps=(("say", "hi"),), replies=(f"agent:{agent}",), memory="on")
             for agent in SUBAGENTS for suffix, args, what in prompts]
+    agent = ("--agent", AGENT_NAME)
+    out += [Scenario(f"print-agent-custom{suffix}", "print", (*agents_arg(**fields), *agent, *extra), note)
+            for suffix, fields, extra, note in (
+                ("", {}, (), "Session runs as a custom agent (`--agents` JSON, no `tools` field)"),
+                ("-tools", {"tools": ["Read", "Grep"]}, (), "Custom agent with `tools: [Read, Grep]`"),
+                ("-empty-prompt", {"prompt": ""}, (), "Custom agent with an empty `prompt`"),
+                ("-append", {}, ("--append-system-prompt", APPEND), "Custom agent plus `--append-system-prompt`"),
+                ("-system-prompt-file", {}, file_args, "Custom agent plus `--system-prompt-file` (as claude-pico)"),
+                ("-spawn-allowlist", {"tools": ["Agent(Explore)", "Read"]}, (),
+                 "Custom agent with `tools: [Agent(Explore), Read]`"),
+                ("-skills", {"skills": ["simplify"]}, (), "Custom agent preloading the bundled `simplify` skill"),
+                ("-model", {"model": "sonnet"}, (), "Custom agent with `model: sonnet` (run also passes `--model`)"))]
+    out += [Scenario(f"print-agent-{name.lower()}", "print", ("--agent", name),
+                     f"Session runs as the built-in `{name}`") for name in ("Explore", "general-purpose", "Plan")]
+    out.append(Scenario("interactive-agent-custom", "interactive", (*agents_arg(), *agent),
+                        "Session runs as a custom agent (`--agents` JSON, no `tools` field)"))
+    out += [Scenario(f"{mode}-agent-baseline", mode, ("--system-prompt", AGENT_PROMPT),
+                     "The custom agent's prompt text passed with `--system-prompt` instead, for comparison")
+            for mode in ("print", "interactive")]
+    out.append(Scenario("print-agent-custom-as-subagent", "print", agents_arg(skills=["simplify"]),
+                        "The custom agent with `skills: [simplify]`, started by the stub's first reply as a foreground "
+                        "subagent (stream-json)", steps=(("say", "hi"),), replies=(f"agent:{AGENT_NAME}:foreground",)))
+    gp = "agent:general-purpose:foreground"
+    out += [Scenario("print-nested-agents", "print", (),
+                     "The stub's replies start a foreground `general-purpose` subagent, which starts another, which "
+                     "starts a third (stream-json)", steps=(("say", "hi"),), replies=(gp, f"sub:{gp}", f"sub:{gp}")),
+            Scenario("print-nested-agents-depth-1", "print", (),
+                     f"As `print-nested-agents` with `{SPAWN_DEPTH}=1`: one subagent, which may not spawn",
+                     env=((SPAWN_DEPTH, "1"),), steps=(("say", "hi"),), replies=(gp, f"sub:{gp}"))]
     out += [Scenario(model_run_name(mode, m), mode, (), f"Default prompt on `{m}`", model=m)
             for mode in ("print", "interactive") for m in MODELS]
     out += [Scenario(mode_run_name(m), "print", ("--permission-mode", m), f"Starts in `{m}`")
@@ -191,6 +226,11 @@ def scenarios(prompt_file: Path) -> list[Scenario]:
                      "manual → bypass between turns: are the tools rebuilt? (stream-json, stub replies)",
                      steps=SWITCH_INTO_BYPASS)]
     return out
+
+
+def agents_arg(**fields: object) -> tuple[str, str]:
+    """`--agents` defining the probe agent; `fields` override or add to its definition."""
+    return "--agents", json.dumps({AGENT_NAME: {"description": "Capture probe agent", "prompt": AGENT_PROMPT} | fields})
 
 
 def clean_env(scenario: Scenario, base_url: str) -> dict[str, str]:
@@ -256,11 +296,21 @@ class _Stub(http.server.ThreadingHTTPServer):
         self.replies: list[str] | None = None  # None: answer HTTP 400 (no reply); a list: reply, scripted first
 
     def next_reply(self, body: dict) -> str | None:
-        """The reply to send, or None for an error: the next scripted one for a main request, else plain text."""
+        """The reply to send, or None for an error. A main request of the main agent takes the next scripted reply
+        without a "sub:" prefix; a subagent's first request (no assistant turn yet) takes the next one with it. Any
+        other request, or one with no matching reply left, gets plain text."""
         with self.lock:
             if self.replies is None:
                 return None
-            return self.replies.pop(0) if is_main(body) and self.replies else "text"
+            if not is_main(body):
+                return "text"
+            if subagent_body(body):
+                if any(m.get("role") == "assistant" for m in body.get("messages") or [] if isinstance(m, dict)):
+                    return "text"
+                i = next((i for i, r in enumerate(self.replies) if r.startswith("sub:")), None)
+                return self.replies.pop(i).removeprefix("sub:") if i is not None else "text"
+            i = next((i for i, r in enumerate(self.replies) if not r.startswith("sub:")), None)
+            return self.replies.pop(i) if i is not None else "text"
 
     def save(self, path: str, body: bytes, headers: dict[str, str]) -> None:
         with self.lock:
@@ -273,6 +323,13 @@ class _Stub(http.server.ThreadingHTTPServer):
             self.last = time.monotonic()
 
 
+def subagent_body(body: dict) -> bool:
+    """A subagent's request: Claude Code marks it in the billing header block (`cc_is_subagent=true`)."""
+    system = body.get("system")
+    first = system[0] if isinstance(system, list) and system else {}
+    return isinstance(first, dict) and "cc_is_subagent=true" in str(first.get("text", ""))
+
+
 def is_main(body: dict) -> bool:
     """A request that carries the whole system prompt and the tools, not a side call (title, quota probe)."""
     system = body.get("system")
@@ -281,14 +338,20 @@ def is_main(body: dict) -> bool:
 
 def reply_events(model: str, reply: str) -> list[tuple[str, dict]]:
     """Server-sent events of a minimal reply: the text "ok", one Bash tool call ("bash:<command>"), or one Agent call
-    that starts a subagent of that type with a one-line task ("agent:<subagent_type>")."""
+    that starts a subagent of that type with a one-line task ("agent:<subagent_type>", in the background as Claude
+    Code defaults to; "agent:<subagent_type>:foreground" sets `run_in_background: false`)."""
     usage = {"input_tokens": 10, "output_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
     message = {"id": f"msg_stub{time.monotonic_ns()}", "type": "message", "role": "assistant", "model": model,
                "content": [], "stop_reason": None, "stop_sequence": None, "usage": usage}
     if reply.startswith(("bash:", "agent:")):
         kind, _, value = reply.partition(":")
-        name, args = ("Bash", {"command": value, "description": "Wait"}) if kind == "bash" else (
-            "Agent", {"description": "Capture probe", "prompt": "Reply with the word ok.", "subagent_type": value})
+        if kind == "bash":
+            name, args = "Bash", {"command": value, "description": "Wait"}
+        else:
+            agent, _, how = value.partition(":")
+            name = "Agent"
+            args = {"description": "Capture probe", "prompt": "Reply with the word ok.", "subagent_type": agent}
+            args |= {"run_in_background": False} if how == "foreground" else {}
         block = {"type": "tool_use", "id": f"toolu_stub{time.monotonic_ns()}", "name": name, "input": {}}
         delta, stop = {"type": "input_json_delta", "partial_json": json.dumps(args)}, "tool_use"
     else:
@@ -840,8 +903,7 @@ def load_requests(sink: Path) -> list[Request]:
 
 
 def is_subagent(r: Request) -> bool:
-    """A subagent's request: Claude Code marks it in the billing header block (`cc_is_subagent=true`)."""
-    return any("cc_is_subagent=true" in b.get("text", "") for b in r.system[:1])
+    return subagent_body(r.body)
 
 
 def main_request(reqs: list[Request]) -> Request | None:
@@ -885,7 +947,8 @@ def render_matrix(version: str, model: str, runs: dict[str, list[Request]], scs:
            "Generated by `pico-dev/scripts/capture.py summarize`, redacted. Markers: "
            f"`{CUSTOM}` = text passed to `--system-prompt`, `{APPEND}` = `--append-system-prompt`, "
            f"`{FILE_PROMPT}` = `--system-prompt-file`, `--settings MEMORY` / `MEMORY-OFF` = auto-memory on / off "
-           "in a seeded folder ([memory.md](memory.md)).", "",
+           "in a seeded folder ([memory.md](memory.md)), `--agents JSON` = the probe agent's definition "
+           "([agents.md](agents.md)).", "",
            "| Scenario | Flags | `system[]` blocks (chars) | Main prompt | Tools up front (n · desc+schema) "
            "| Added / deferred | CLAUDE.md | Git status | Requests |",
            "|---|---|---|---|---|---|---|---|---|"]
@@ -896,11 +959,13 @@ def render_matrix(version: str, model: str, runs: dict[str, list[Request]], scs:
         sc = scs[name]
         memory = {"on": ("--settings", "MEMORY"), "off": ("--settings", "MEMORY-OFF")}.get(sc.memory, ())
         args = (("--model", sc.model) if sc.model else ()) + sc.args + memory
-        flags = " ".join(a if a else '""' for a in args).replace(CUSTOM, "X").replace(APPEND, "Y")
+        flags = " ".join("JSON" if a.startswith("{") else a or '""' for a in args)
+        flags = flags.replace(CUSTOM, "X").replace(APPEND, "Y")
         flags = redact(flags).replace(str(CAPTURES), "…")
         flags = re.sub(r"\S*system-prompt-file\.md", "FILE", flags) or "—"
         main = r.main_prompt
-        kind = ("custom" if CUSTOM in main or FILE_PROMPT in main else "default") + (" + append" if APPEND in main else "")
+        kind = ("custom" if any(m in main for m in (CUSTOM, FILE_PROMPT, AGENT_PROMPT)) else "default") + (
+            " + append" if APPEND in main else "")
         d, s = tool_chars(r)
         n_def = len(deferred_names(r))
         out.append(f"| `{name}` | `{flags}` | {' · '.join(chars(len(b.get('text', ''))) for b in r.system)} "
@@ -978,7 +1043,7 @@ def render_diffs(mode: str, base: Request, runs: dict[str, list[Request]]) -> li
            "prompt are left out; see the matrix for them.", ""]
     other = "print" if mode == "interactive" else None
     names = [n for n in runs if n.startswith(f"{mode}-") and n != f"{mode}-default"
-             and not any(x in n for x in ("-model-", "-mode-", "-switch-", "-memory"))]  # in their own files
+             and not any(x in n for x in ("-model-", "-mode-", "-switch-", "-memory", "-agent", "-nested"))]
     if other and f"{other}-default" in runs:
         names.insert(0, f"{other}-default")
     for name in names:
@@ -1691,6 +1756,191 @@ def render_memory(version: str, runs: dict[str, list[Request]], scs: dict[str, S
     return "\n".join(out)
 
 
+def fresh_subagent_requests(reqs: list[Request]) -> list[Request]:
+    """The first request of each subagent, in capture order: marked `cc_is_subagent=true`, no assistant turn yet."""
+    return [r for r in main_requests(reqs) if is_subagent(r)
+            and not any(m.get("role") == "assistant" for m in r.body.get("messages", []))]
+
+
+def _prompt_kind(r: Request, native: str) -> str:
+    p = r.main_prompt
+    if p == AGENT_PROMPT:
+        kind = f"`{AGENT_PROMPT}`"
+    elif p.startswith(AGENT_PROMPT + "\n\n") and APPEND in p:
+        kind = f"`{AGENT_PROMPT}` + appended text"
+    elif p.startswith(AGENT_PROMPT):
+        kind = f"`{AGENT_PROMPT}` + more"
+    elif FILE_PROMPT in p:
+        kind = "the `--system-prompt-file` file"
+    elif native and p == native:
+        kind = "native"
+    else:
+        kind = "other"
+    return f"{kind} ({chars(len(p))})"
+
+
+def _names(r: Request) -> list[str]:
+    return [str(t.get("name", "?")) for t in r.tools]
+
+
+def _tool_delta(r: Request, base: Request | None) -> str:
+    if base is None:
+        return str(len(r.tools))
+    a, b = _names(r), _names(base)
+    if a == b:
+        return f"{len(a)}, same" + ("" if r.tools == base.tools else " names, other definitions")
+    added = [f"+{n}" for n in a if n not in b]
+    removed = [f"−{n}" for n in b if n not in a]
+    return f"{len(a)}: {' '.join(added + removed)}"
+
+
+def _agent_types(r: Request) -> str:
+    part = r.parts("agent-types")
+    if not part:
+        return "—"
+    names = listed_names(part[0].text)
+    if len(names) <= 3:
+        return ", ".join(f"`{n}`" for n in names) or "none"
+    return f"{len(names)}" + (f", incl. `{AGENT_NAME}`" if AGENT_NAME in names else "")
+
+
+def _mcp(r: Request) -> str:
+    tools = [n for n in _names(r) + deferred_names(r) + r.added_tools if n.startswith("mcp__")]
+    return f"{len(tools)} · {chars(sum(len(p.text) for p in r.parts('mcp-instructions')))}"
+
+
+def request_differences(a: Request, b: Request) -> list[str]:
+    """How request `a` differs from `b` outside `system[2]`: blocks, tools, context parts, user text, parameters."""
+    out = []
+    if a.identity != b.identity:
+        out.append(f"identity line: {redact(a.identity)!r} vs {redact(b.identity)!r}")
+    if [x.get("text") for x in a.system[:-1]] != [x.get("text") for x in b.system[:-1]]:
+        out.append("`system[]` blocks before the main prompt differ")
+    if (delta := _tool_delta(a, b)).split(", ")[-1] != "same":
+        out.append(f"tools: {delta}")
+    for label, pa, pb in (("system turn", a.turn_parts, b.turn_parts),
+                          ("reminders", a.reminder_parts, b.reminder_parts)):
+        keys_a, keys_b = [p.key for p in pa], [p.key for p in pb]
+        if keys_a != keys_b:
+            out.append(f"{label} parts: {', '.join(keys_a)} vs {', '.join(keys_b)}")
+        for x, y in zip(pa, pb):
+            if x.key == y.key and x.text != y.text:
+                extra = ""
+                if x.key == "agent-types":
+                    more = [n for n in listed_names(x.text) if n not in listed_names(y.text)]
+                    fewer = [n for n in listed_names(y.text) if n not in listed_names(x.text)]
+                    extra = "; " + " ".join([f"+`{n}`" for n in more] + [f"−`{n}`" for n in fewer])
+                out.append(f"{label} `{x.key}`: {chars(len(x.text))} vs {chars(len(y.text))} chars{extra}")
+    if a.user_text != b.user_text:
+        out.append("user text differs")
+    for k in ("model", "max_tokens", "thinking", "output_config", "context_management", "temperature"):
+        if a.body.get(k) != b.body.get(k):
+            out.append(f"`{k}`: {json.dumps(a.body.get(k))} vs {json.dumps(b.body.get(k))}")
+    if a.headers.get("anthropic-beta") != b.headers.get("anthropic-beta"):
+        out.append("`anthropic-beta` header differs")
+    return out
+
+
+def render_agents(version: str, runs: dict[str, list[Request]], scs: dict[str, Scenario],
+                  statuses: dict[str, dict] | None = None) -> str:
+    statuses = statuses or {}
+    definition = json.dumps({"description": "Capture probe agent", "prompt": AGENT_PROMPT})
+    out = [f"# Agents as the main session, and nested subagents — Claude Code {version}", "",
+           "Generated from the `*-agent-*` and `print-nested-agents*` scenarios, redacted. The custom agent is "
+           f"`{AGENT_NAME}`, defined with `--agents` as `{definition}` plus the fields each scenario names, and "
+           f"selected with `--agent {AGENT_NAME}`. `{AGENT_PROMPT}` in `system[2]` is that prompt, or in the "
+           "baselines the same text passed with `--system-prompt`. Every run also passes `--model` (capture.py pins "
+           "it).", "",
+           "## The session as an agent (`--agent`)", "",
+           "First main request of each scenario. Tools are compared with the same mode's `*-agent-baseline`, which "
+           "passes the agent's prompt text with `--system-prompt` in the same run. MCP = MCP tools (up front, "
+           "deferred or added) · chars of MCP server instructions.", "",
+           "| Scenario | `system[2]` | Model | Tools up front | Agent types offered | Skills list | MCP | CLAUDE.md "
+           "| Git status | Attribution |", "|---|---|---|---|---|---|---|---|---|---|"]
+    names = [n for n in scs if (("-agent-" in n and not n.startswith("print-memory-")) and n not in
+                                ("print-agent-custom-as-subagent",))]
+    names.sort(key=lambda n: (n.startswith("interactive-"), not n.endswith("-baseline")))
+    for name in names:
+        r = main_request(runs.get(name, []))
+        if r is None:
+            out.append(f"| `{name}` | not captured | | | | | | | | |")
+            continue
+        mode = "interactive" if name.startswith("interactive-") else "print"
+        native = (main_request(runs.get(f"{mode}-default", [])) or r).main_prompt
+        base = None if name.endswith("-baseline") else main_request(runs.get(f"{mode}-agent-baseline", []))
+        skills = r.parts("skills")
+        out.append(f"| `{name}` | {_prompt_kind(r, native)} | `{r.body.get('model', '?')}` | {_tool_delta(r, base)} "
+                   f"| {_agent_types(r)} | {chars(len(skills[0].text)) if skills else '—'} | {_mcp(r)} "
+                   f"| {'yes' if r.has('claude-md') else 'no'} | {'yes' if r.has_git_status else 'no'} "
+                   f"| {'yes' if r.has('attribution') else 'no'} |")
+    out.append("")
+    out += ["## `--agent` against `--system-prompt`", "",
+            "Everything outside `system[2]`, compared between the custom agent with no `tools` field and the same "
+            "text passed with `--system-prompt`, captured in the same run.", ""]
+    for mode in ("print", "interactive"):
+        a, b = (main_request(runs.get(f"{mode}-agent-{x}", [])) for x in ("custom", "baseline"))
+        if a is None or b is None:
+            out += [f"- `{mode}`: not captured", ""]
+            continue
+        diffs = request_differences(a, b)
+        out += [f"`{mode}-agent-custom` vs `{mode}-agent-baseline`:", ""]
+        out += [f"- {d}" for d in diffs] if diffs else ["- no difference"]
+        out.append("")
+    out += ["## Preloaded skills", ""]
+    plain, skilled = (main_request(runs.get(f"print-agent-custom{x}", [])) for x in ("", "-skills"))
+    if plain is not None and skilled is not None:
+        same = json.dumps({k: v for k, v in skilled.body.items() if k != "metadata"}, sort_keys=True) == json.dumps(
+            {k: v for k, v in plain.body.items() if k != "metadata"}, sort_keys=True)
+        out += [f"As the main session, `skills: [simplify]` (`print-agent-custom-skills`) "
+                + ("sends the same request as `print-agent-custom`, `metadata` aside: nothing is preloaded."
+                   if same else "changes the request: " + "; ".join(request_differences(skilled, plain) or
+                                                                     ["only `system[2]` differs"])), ""]
+    sub_reqs = fresh_subagent_requests(runs.get("print-agent-custom-as-subagent", []))
+    if sub_reqs:
+        r = sub_reqs[0]
+        blocks = [b.get("text", "") for m in r.body.get("messages", []) if m.get("role") == "user"
+                  for b in _as_blocks(m) if b.get("type") == "text" and "<system-reminder>" not in b.get("text", "")]
+        out += ["Spawned as a subagent (`print-agent-custom-as-subagent`), the same agent's first request has these "
+                "user text blocks after its reminders (the task first):", "",
+                "| Chars | Opens with |", "|---|---|"]
+        for t in blocks:
+            opening = _norm(redact(t))
+            opening = opening[:80] + "…" if len(opening) > 80 else opening
+            out.append(f"| {chars(len(t))} | {opening.replace('|', '/')} |")
+        out.append("")
+        rest = r.main_prompt.removeprefix(AGENT_PROMPT)
+        if r.main_prompt.startswith(AGENT_PROMPT) and rest.strip():
+            out += [f"Its `system[2]` is the agent's prompt followed by {chars(len(rest.strip()))} chars that Claude "
+                    "Code appends for subagents (not sent when the agent is the main session):", "",
+                    fence(redact(rest.strip("\n"))), ""]
+    out += ["## Nested subagents", "",
+            "The stub answers the main agent with a foreground `general-purpose` Agent call, and each new subagent's "
+            "first request with another, while scripted replies last. Foreground runs make the layers start in "
+            f"order, so the n-th subagent request below is layer n. `{SPAWN_DEPTH}` caps the layers below the main "
+            "conversation.", "",
+            f"| Scenario | `{SPAWN_DEPTH}` | Layer | `system[2]` | Agent tool | Tools up front |",
+            "|---|---|---|---|---|---|"]
+    for name in ("print-nested-agents", "print-nested-agents-depth-1"):
+        sc, reqs = scs.get(name), runs.get(name, [])
+        main = main_request(reqs)
+        if sc is None or main is None:
+            out.append(f"| `{name}` | | not captured | | | |")
+            continue
+        depth = dict(sc.env).get(SPAWN_DEPTH, "unset (3)")
+        for layer, r in enumerate([main, *fresh_subagent_requests(reqs)]):
+            label = "main" if layer == 0 else str(layer)
+            kind = "native" if layer == 0 else ("same as layer 1" if layer > 1 and r.main_prompt ==
+                                                fresh_subagent_requests(reqs)[0].main_prompt else "its own")
+            out.append(f"| `{name}` | {depth} | {label} | {kind} ({chars(len(r.main_prompt))}) "
+                       f"| {'yes' if 'Agent' in _names(r) else '**no**'} | {len(r.tools)} |")
+    shown = [*names, "print-agent-custom-as-subagent", "print-nested-agents", "print-nested-agents-depth-1"]
+    failed = [n for n in shown if not statuses.get(n, {}).get("ok", True)]
+    if failed:
+        out += ["", "Failed runs (see `matrix.md`): " + ", ".join(f"`{n}`" for n in failed) + "."]
+    out.append("")
+    return "\n".join(out)
+
+
 def cmd_summarize(ns: argparse.Namespace) -> int:
     version = ns.version or cc_version()
     root = CAPTURES / version
@@ -1712,7 +1962,8 @@ def cmd_summarize(ns: argparse.Namespace) -> int:
              "modes.md": render_modes(version, runs),
              "models.md": render_models(version, runs),
              "permission-modes.md": render_permission_modes(version, runs, scs, statuses),
-             "memory.md": render_memory(version, runs, scs, statuses)}
+             "memory.md": render_memory(version, runs, scs, statuses),
+             "agents.md": render_agents(version, runs, scs, statuses)}
     for mode in ("print", "interactive"):
         files[f"system-prompt-{mode}.md"] = render_system(version, mode, runs)
         files[f"context-{mode}.md"] = render_context(version, mode, runs)

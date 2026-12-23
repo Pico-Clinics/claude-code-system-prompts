@@ -30,7 +30,7 @@ In **this** repo `.claude/` is gitignored by upstream's `.gitignore`, which is w
 Run it on a clean working tree, and don't edit files while it runs: the git status is part of every request.
 
 ```bash
-python3 -I pico-dev/scripts/capture.py run         # ~4 minutes, 68 scenarios
+python3 -I pico-dev/scripts/capture.py run         # ~5 minutes, 85 scenarios
 python3 -I pico-dev/scripts/capture.py summarize   # → skills/claude-prompts/evidence/<version>/
 ```
 
