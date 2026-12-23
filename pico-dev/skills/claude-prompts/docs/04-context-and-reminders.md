@@ -26,7 +26,7 @@ The **skills list is the largest single part**: about 4.8k tokens, more than thr
 | Part | Chars | What it says | Removed by | Repo source |
 |---|---|---|---|---|
 | `claude-md` | 3,156 | Header "Codebase and user instructions are shown below… OVERRIDE any default behavior", then one "Contents of `<path>` (`<label>`):" block per CLAUDE.md file | `--setting-sources ""`, `--bare` | [codebase-header] |
-| `user-context` | 1,648 (varies with git status) | "As you answer the user's questions, you can use the following context:" + `# userEmail` + `# gitStatus`, closing with "Claude Code attached this context automatically…" | git status: `--system-prompt` in **`-p` only**; whole block: `--bare` | [session-context], [question-context], [git-status] |
+| `user-context` | 1,274 on a clean tree (varies with git status) | "As you answer the user's questions, you can use the following context:" + `# userEmail` + `# gitStatus`, closing with "Claude Code attached this context automatically…" | git status: `--system-prompt` in **`-p` only**; whole block: `--bare` | [session-context], [question-context], [git-status] |
 | `attribution` | 542 | "Attribution for git commits and pull requests…": the `Co-Authored-By` and PR footer lines | `--bare` | live only |
 
 ### CLAUDE.md loading by `--setting-sources` (measured, `-p`)

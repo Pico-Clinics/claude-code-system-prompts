@@ -7,21 +7,21 @@ before the user's text: system blocks + tool definitions + system turn + reminde
 
 | Scenario | System | Tools | System turn | Reminders | **Total** |
 |---|---|---|---|---|---|
-| `-p` default | 5,083 | 30,784 | 33,063 | 5,346 | **74,276 (~18.6k tok)** |
-| interactive default | 5,705 | 28,792 | 31,671 | 5,346 | **71,514 (~17.9k tok)** |
+| `-p` default | 5,083 | 30,784 | 33,063 | 4,972 | **73,902 (~18.5k tok)** |
+| interactive default | 5,705 | 28,792 | 31,671 | 4,972 | **71,140 (~17.8k tok)** |
 | `-p --system-prompt X` | 161 | 30,784 | 33,063 | 4,311 | 68,319 (~17.1k tok) |
-| interactive `--system-prompt X` | 152 | 28,792 | 31,671 | 5,346 | 65,961 (~16.5k tok) |
-| `-p --tools Bash,Read,Edit` | 4,918 | 19,069 | 4,734 | 5,346 | 34,067 (~8.5k tok) |
-| `-p --disable-slash-commands` | 4,918 | 29,022 | 13,964 | 5,346 | 53,250 (~13.3k tok) |
-| `-p --strict-mcp-config` | 5,083 | 25,347 | 28,857 | 5,346 | 64,633 (~16.2k tok) |
-| `-p --setting-sources ""` | 7,850 | 30,980 | 11,217 | 2,190 | 52,237 (~13.1k tok) |
+| interactive `--system-prompt X` | 152 | 28,792 | 31,671 | 4,972 | 65,587 (~16.4k tok) |
+| `-p --tools Bash,Read,Edit` | 4,918 | 19,069 | 4,734 | 4,972 | 33,693 (~8.4k tok) |
+| `-p --disable-slash-commands` | 4,918 | 29,022 | 13,964 | 4,972 | 52,876 (~13.2k tok) |
+| `-p --strict-mcp-config` | 5,083 | 25,347 | 28,857 | 4,972 | 64,259 (~16.1k tok) |
+| `-p --setting-sources ""` | 7,850 | 30,980 | 11,217 | 1,816 | 51,863 (~13.0k tok) |
 | **`-p` trimmed** (below) | 161 | 7,405 | 934 | 1,155 | **9,655 (~2.4k tok)** |
-| interactive trimmed | 152 | 10,843 | 2,634 | 2,190 | 15,819 (~4.0k tok) |
+| interactive trimmed | 152 | 10,843 | 2,634 | 1,816 | 15,445 (~3.9k tok) |
 | `-p --bare` | 207 | 3,298 | 0 | 0 | 3,505 (~0.9k tok) |
 
 Trimmed = `--system-prompt X --tools "Bash,Read,Edit" --strict-mcp-config --disable-slash-commands --setting-sources ""`.
-Reminders include the git status, so they grow and shrink with the working tree (5,346 here, with uncommitted
-changes). On models other than Opus 5.5 the System column changes ([12](12-prompts-by-model.md)).
+Reminders include the git status, so they grow and shrink with the working tree (4,972 here, captured on a
+clean tree). On models other than Opus 5.5 the System column changes ([12](12-prompts-by-model.md)).
 
 ## Flag by flag
 
@@ -47,7 +47,7 @@ The **identity line** (`system[1]`) cannot be removed by any flag ([01](01-reque
 
 ## Recipes
 
-- **Keep everything and add instructions**: `--append-system-prompt-file extra.md` (~18.6k tokens of context).
+- **Keep everything and add instructions**: `--append-system-prompt-file extra.md` (~18.5k tokens of context).
 - **Specialised agent on a subscription (OAuth)**: the trimmed set above (~2.4k tokens plus your prompt). You lose
   your user settings, so pass what still matters explicitly: `--model`, `--permission-mode`, and
   `--settings '{"autoMemoryEnabled": false}'` if you don't want auto-memory (without user settings it defaults to on:
