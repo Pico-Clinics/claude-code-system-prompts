@@ -140,7 +140,7 @@ The following MCP servers have provided instructions for how to use their tools 
 The following skills are available for use with the Skill tool:
 
 - context7-mcp: 76 chars
-- pr-review-toolkit: 79 chars
+- pr-review-toolkit:review-pr: 79 chars
 - dataviz: 1,447 chars
 - update-config: 707 chars
 - keybindings-help: 248 chars
@@ -156,21 +156,21 @@ The following skills are available for use with the Skill tool:
 - plugin-authoring: 275 chars
 - init: 67 chars
 - security-review: 90 chars
-- anthropic-skills: 783 chars
-- anthropic-skills: 854 chars
-- anthropic-skills: 786 chars
-- anthropic-skills: 967 chars
-- anthropic-skills: 604 chars
-- anthropic-skills: 1,029 chars
-- anthropic-skills: 959 chars
-- anthropic-skills: 991 chars
-- anthropic-skills: 173 chars
-- anthropic-skills: 849 chars
-- anthropic-skills: 367 chars
-- anthropic-skills: 461 chars
-- anthropic-skills: 985 chars
-- anthropic-skills: 353 chars
-- anthropic-skills: 973 chars
+- anthropic-skills:android-widget-builder: 783 chars
+- anthropic-skills:built-in-browser: 854 chars
+- anthropic-skills:chrome-browser: 786 chars
+- anthropic-skills:computer-use: 967 chars
+- anthropic-skills:deep-research: 604 chars
+- anthropic-skills:docs: 1,029 chars
+- anthropic-skills:docx: 959 chars
+- anthropic-skills:google-workspace: 991 chars
+- anthropic-skills:import-memory: 173 chars
+- anthropic-skills:iphone-widget-builder: 849 chars
+- anthropic-skills:morning: 367 chars
+- anthropic-skills:pdf: 461 chars
+- anthropic-skills:pptx: 985 chars
+- anthropic-skills:skill-creator: 353 chars
+- anthropic-skills:xlsx: 973 chars
 
 (descriptions omitted; 32 skills)
 ```

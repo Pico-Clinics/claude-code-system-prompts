@@ -1,6 +1,6 @@
 # Print (`-p`) vs interactive — Claude Code 2.1.357
 
-Generated from the first request of `print-default` and `interactive-default` (plus the plan-mode and stream-json scenarios), redacted. Everything not listed here is identical.
+Generated from the first request of `print-default` and `interactive-default` (plus the plan-mode and stream-json scenarios), redacted. Compared: the items below, the `user-agent` and `anthropic-beta` headers and `thinking`; other headers and body parameters are not.
 
 ## At a glance
 
@@ -14,6 +14,7 @@ Generated from the first request of `print-default` and `interactive-default` (p
 | Skills listed, only in this mode | — | `computer-use`, `ship-local (ship)`, `steward` |
 | Agent types, only in this mode | — | `claude-code-guide` |
 | `thinking` | {"type": "adaptive", "display": "omitted"} | {"type": "adaptive", "display": "updates"} |
+| `user-agent` | claude-cli/2.1.357 (external, sdk-cli) | claude-cli/2.1.357 (external, cli) |
 | `anthropic-beta`, only in this mode | — | `thinking-display-updates-2026-08-18` |
 
 ## Who can the model ask?
@@ -111,10 +112,10 @@ Where the request text names `AskUserQuestion` (besides the tool's own definitio
 
 ## Other `-p` variants compared with plain `-p`
 
-| Scenario | Identity, main prompt, deferred list, context parts | Tool definitions |
-|---|---|---|
-| `print-stream-json` | same as plain `-p` | `Bash` differs |
-| `print-permission-prompts-none` | same as plain `-p` | same |
+| Scenario | Identity, main prompt, deferred list, context parts | Tool definitions | `thinking` and `anthropic-beta` |
+|---|---|---|---|
+| `print-stream-json` | same as plain `-p` | `Bash` differs | `thinking` {"type": "adaptive", "display": "updates"}; beta only here: `thinking-display-updates-2026-08-18` |
+| `print-permission-prompts-none` | same as plain `-p` | same | same |
 
 `Bash` in `print-stream-json`:
 

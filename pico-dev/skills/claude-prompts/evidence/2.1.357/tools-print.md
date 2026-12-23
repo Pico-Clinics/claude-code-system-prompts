@@ -176,3 +176,40 @@ When to use: creating a new file, or fully replacing one you've already Read. Ov
 ```text
 Reserved placeholder that keeps deferred tool loading active; never call this tool.
 ```
+
+## Catalog coverage of the descriptions
+
+Every tool any request of `print-default` declares up front (40: the fallback request also sends the deferred ones), as the main request has it where it does. For each built-in, the lines of 20+ characters in its description, and how many of them appear whole (whitespace-normalised) in some page of the catalog (`system-prompts/`), either as they are or with tool names standing in for the catalog's `${…}` template variables.
+
+| Tool | Lines in catalog |
+|---|---|
+| `Agent` | 6/13 |
+| `Bash` | 1/13 |
+| `CronCreate` | 20/22 |
+| `CronDelete` | 0/1 |
+| `CronList` | 0/1 |
+| `DeferredToolPlaceholder` | 0/1 |
+| `Edit` | 3/4 |
+| `EnterWorktree` | 10/17 |
+| `ExitWorktree` | 12/16 |
+| `LSP` | 18/18 |
+| `ListAgents` | 0/1 |
+| `ListMcpResourcesTool` | 5/5 |
+| `McpTaskCheck` | 0/1 |
+| `Monitor` | 34/41 |
+| `NotebookEdit` | 5/5 |
+| `PushNotification` | 4/4 |
+| `Read` | 5/8 |
+| `ReadMcpResourceDirTool` | 4/5 |
+| `ReadMcpResourceTool` | 0/3 |
+| `RemoteTrigger` | 10/10 |
+| `ReportFindings` | 1/1 |
+| `SavePlugin` | 4/4 |
+| `ScheduleWakeup` | 12/12 |
+| `SendMessage` | 8/14 |
+| `Skill` | 2/4 |
+| `TaskStop` | 0/6 |
+| `ToolSearch` | 5/6 |
+| `WebFetch` | 3/5 |
+| `WebSearch` | 2/4 |
+| `Write` | 2/2 |

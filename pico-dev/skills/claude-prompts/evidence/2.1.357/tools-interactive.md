@@ -192,3 +192,41 @@ Writes a file to the local filesystem, overwriting if one exists.
 
 When to use: creating a new file, or fully replacing one you've already Read. Overwriting an existing file you haven't Read will fail. For partial changes, use Edit instead.
 ```
+
+## Catalog coverage of the descriptions
+
+Every tool any request of `interactive-default` declares up front (31: the fallback request also sends the deferred ones), as the main request has it where it does. For each built-in, the lines of 20+ characters in its description, and how many of them appear whole (whitespace-normalised) in some page of the catalog (`system-prompts/`), either as they are or with tool names standing in for the catalog's `${…}` template variables.
+
+| Tool | Lines in catalog |
+|---|---|
+| `Agent` | 6/12 |
+| `AskUserQuestion` | 6/7 |
+| `Bash` | 1/13 |
+| `CronCreate` | 20/22 |
+| `CronDelete` | 0/1 |
+| `CronList` | 0/1 |
+| `DeferredToolPlaceholder` | 0/1 |
+| `Edit` | 3/4 |
+| `EndConversation` | 20/23 |
+| `EnterPlanMode` | 35/36 |
+| `EnterWorktree` | 10/17 |
+| `ExitPlanMode` | 15/16 |
+| `ExitWorktree` | 12/16 |
+| `LSP` | 18/18 |
+| `ListAgents` | 0/1 |
+| `McpTaskCheck` | 0/1 |
+| `Monitor` | 34/41 |
+| `NotebookEdit` | 5/5 |
+| `PushNotification` | 4/4 |
+| `Read` | 5/8 |
+| `RemoteTrigger` | 10/10 |
+| `ReportFindings` | 1/1 |
+| `SavePlugin` | 4/4 |
+| `ScheduleWakeup` | 12/12 |
+| `SendMessage` | 8/14 |
+| `Skill` | 2/4 |
+| `TaskStop` | 0/6 |
+| `ToolSearch` | 5/6 |
+| `WebFetch` | 3/5 |
+| `WebSearch` | 2/4 |
+| `Write` | 2/2 |
