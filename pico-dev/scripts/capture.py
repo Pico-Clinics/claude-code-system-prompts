@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+"""Capture the API requests Claude Code builds, without sending anything to Anthropic.
+
+A stub server on 127.0.0.1 stands in for the Anthropic API (via ANTHROPIC_BASE_URL). It saves
+every request body `claude` sends and answers with an error, so the run ends. Nothing reaches
+Anthropic. Credentials are never written: only a short allow-list of headers is kept.
+
+Usage (run from anywhere; -I keeps Python from importing modules out of the working directory):
+  python3 -I pico-dev/scripts/capture.py scenarios
+  python3 -I pico-dev/scripts/capture.py run [--scenario NAME ...] [--model MODEL]
+  python3 -I pico-dev/scripts/capture.py summarize [--version VERSION]
+  python3 -I pico-dev/scripts/capture.py check-leaks [PATH ...]
+
+Raw captures (unredacted, gitignored): pico-dev/.captures/<cc-version>/<scenario>/
+Redacted evidence (committed):          pico-dev/skills/claude-prompts/evidence/<cc-version>/
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import http.server
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import cast
+
+PICO_DEV = Path(__file__).resolve().parent.parent
+REPO_ROOT = PICO_DEV.parent
+CAPTURES = PICO_DEV / ".captures"
+EVIDENCE = PICO_DEV / "skills" / "claude-prompts" / "evidence"
+TRASH = Path.home() / ".Trash"
+
+CUSTOM = "PICO-CUSTOM-SYSTEM-PROMPT"
+APPEND = "PICO-APPENDED-TEXT"
+FILE_PROMPT = "PICO-SYSTEM-PROMPT-FROM-FILE"
+DUMMY_KEY = "sk-ant-dummy-local-capture-only"
+TRIM = ["--tools", "Bash,Read,Edit", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
+KEPT_HEADERS = ("anthropic-beta", "anthropic-version", "user-agent", "x-app")
+
+
+# --------------------------------------------------------------------------- scenarios
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    mode: str  # "print" | "interactive"
+    args: tuple[str, ...]
+    note: str
+    env: tuple[tuple[str, str], ...] = ()
+
+
+def scenarios(prompt_file: Path) -> list[Scenario]:
+    both = [
+        ("default", (), "Default prompt and all settings"),
+        ("append", ("--append-system-prompt", APPEND), "Default prompt plus appended text"),
+        ("system-prompt", ("--system-prompt", CUSTOM), "Default prompt replaced"),
+        ("system-prompt-file", ("--system-prompt-file", str(prompt_file)), "Default prompt replaced from a file"),
+        ("trimmed", ("--system-prompt", CUSTOM, *TRIM), "Replaced prompt plus every trimming flag"),
+    ]
+    print_only = [
+        ("system-prompt-and-append", ("--system-prompt", CUSTOM, "--append-system-prompt", APPEND),
+         "Replaced prompt plus appended text"),
+        ("tools-subset", ("--tools", "Bash,Read,Edit"), "Only three built-in tools"),
+        ("strict-mcp", ("--strict-mcp-config",), "No MCP servers from config files or plugins"),
+        ("no-slash-commands", ("--disable-slash-commands",), "No skills or slash commands"),
+        ("setting-sources-user", ("--setting-sources", "user"), "Only user settings"),
+        ("setting-sources-project", ("--setting-sources", "project"), "Only project settings"),
+        ("setting-sources-none", ("--setting-sources", ""), "No settings files"),
+        ("exclude-dynamic", ("--exclude-dynamic-system-prompt-sections",), "Per-machine sections moved out"),
+        ("bare", ("--bare",), "Minimal mode (dummy API key, localhost only)", (("ANTHROPIC_API_KEY", DUMMY_KEY),)),
+    ]
+    out = [Scenario(f"{mode}-{n}", mode, a, d) for mode in ("print", "interactive") for n, a, d in both]
+    out += [Scenario(f"print-{s[0]}", "print", s[1], s[2], s[3] if len(s) > 3 else ()) for s in print_only]
+    return out
+
+
+def clean_env(scenario: Scenario, base_url: str) -> dict[str, str]:
+    """A fresh-terminal environment: drop every CLAUDE*/ANTHROPIC* variable a parent session set."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
+    env["ANTHROPIC_BASE_URL"] = base_url
+    env.update(dict(scenario.env))
+    return env
+
+
+# --------------------------------------------------------------------------- stub server
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    def _reply(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:  # noqa: N802 (http.server naming)
+        body = self.rfile.read(int(self.headers.get("content-length", 0) or 0))
+        cast(_Stub, self.server).save(self.path, body, {k: self.headers[k] for k in KEPT_HEADERS if k in self.headers})
+        self._reply(400, {"type": "error", "error": {"type": "invalid_request_error",
+                                                       "message": "captured by pico-dev stub"}})
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._reply(404, {"type": "error", "error": {"type": "not_found_error", "message": "stub"}})
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 (base-class name)
+        pass
+
+
+class _Stub(http.server.ThreadingHTTPServer):
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Handler)
+        self.sink: Path | None = None
+        self.count = 0
+        self.last = 0.0
+        self.lock = threading.Lock()
+
+    def save(self, path: str, body: bytes, headers: dict[str, str]) -> None:
+        with self.lock:
+            if self.sink is None:
+                return
+            stem = f"{self.count:02d}{path.split('?')[0].replace('/', '_')}"
+            (self.sink / f"{stem}.json").write_bytes(body)
+            (self.sink / f"{stem}.headers.json").write_text(json.dumps(headers, indent=1))
+            self.count += 1
+            self.last = time.monotonic()
+
+
+# --------------------------------------------------------------------------- run
+
+def cc_version() -> str:
+    out = subprocess.run(["claude", "--version"], capture_output=True, text=True, check=True).stdout
+    return out.split()[0]
+
+
+def to_trash(path: Path) -> None:
+    if path.exists():
+        TRASH.mkdir(exist_ok=True)
+        shutil.move(str(path), str(TRASH / f"{path.name}.{int(time.time() * 1000)}"))
+
+
+def session_id_of(sink: Path) -> str | None:
+    for f in sorted(sink.glob("*_v1_messages.json")):
+        try:
+            meta = json.loads(json.loads(f.read_text()).get("metadata", {}).get("user_id", "{}"))
+            return meta.get("session_id")
+        except (ValueError, AttributeError):
+            continue
+    return None
+
+
+def trash_session(session_id: str) -> list[str]:
+    """Interactive runs can't skip persistence; move only the transcript of the session we created."""
+    moved = []
+    for p in (Path.home() / ".claude" / "projects").glob(f"*/{session_id}*"):
+        to_trash(p)
+        moved.append(p.name)
+    return moved
+
+
+def run_one(stub: _Stub, sc: Scenario, model: str, sink: Path, timeout: int) -> str:
+    to_trash(sink)
+    sink.mkdir(parents=True)
+    with stub.lock:
+        stub.sink, stub.count, stub.last = sink, 0, 0.0
+    env = clean_env(sc, f"http://127.0.0.1:{stub.server_address[1]}")
+    cmd = ["claude", "hi", "--model", model, *sc.args]
+    if sc.mode == "print":
+        cmd = ["claude", "-p", "hi", "--model", model, "--no-session-persistence", *sc.args]
+        try:
+            res = subprocess.run(cmd, cwd=REPO_ROOT, env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=timeout)
+            log = f"exit {res.returncode}\n{res.stdout[-2000:]}{res.stderr[-2000:]}"
+        except subprocess.TimeoutExpired:
+            log = "timeout"
+    else:
+        # Interactive mode needs a terminal: `script` gives it a pseudo-terminal. stdin stays open
+        # (a closed stdin would end the session before the first request).
+        proc = subprocess.Popen(["script", "-q", "/dev/null", *cmd], cwd=REPO_ROOT, env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and proc.poll() is None:
+            with stub.lock:
+                settled = stub.count > 0 and time.monotonic() - stub.last > 6
+            if settled:
+                break
+            time.sleep(0.5)
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+                proc.wait(timeout=5)
+                break
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                continue
+        log = f"interactive, exit {proc.returncode}"
+        sid = session_id_of(sink)
+        if sid:
+            log += f"\nmoved to Trash: {trash_session(sid)}"
+    with stub.lock:
+        n, stub.sink = stub.count, None
+    (sink / "run.log").write_text(f"{' '.join(cmd)}\n{log}\n")
+    return f"{sc.name}: {n} request(s)"
+
+
+def cmd_run(ns: argparse.Namespace) -> int:
+    version = cc_version()
+    root = CAPTURES / version
+    root.mkdir(parents=True, exist_ok=True)
+    prompt_file = root / "system-prompt-file.md"
+    prompt_file.write_text(FILE_PROMPT + "\n")
+    chosen = [s for s in scenarios(prompt_file) if not ns.scenario or s.name in ns.scenario]
+    if not chosen:
+        print("no matching scenario; see `capture.py scenarios`", file=sys.stderr)
+        return 2
+    stub = _Stub()
+    threading.Thread(target=stub.serve_forever, daemon=True).start()
+    try:
+        for sc in chosen:
+            print(run_one(stub, sc, ns.model, root / sc.name, ns.timeout), flush=True)
+    finally:
+        stub.shutdown()
+    (root / "meta.json").write_text(json.dumps({"version": version, "model": ns.model}, indent=1))
+    return 0
+
+
+# --------------------------------------------------------------------------- redaction
+
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+HEX_RE = re.compile(r"\b[0-9a-f]{40,}\b")
+TMP_RE = re.compile(r"/(?:private/)?(?:var/folders|tmp/claude-\d+)/[^\s'\"`)\]]*")
+HOME_RE = re.compile(r"/Users/[A-Za-z0-9][^/\s'\"`)\]]*")
+SLUG_RE = re.compile(r"-Users-[A-Za-z0-9._]+?(?=-|/|$)", re.M)
+USER = os.environ.get("USER", "")
+USER_RE = re.compile(rf"\b{re.escape(USER)}\b", re.I) if len(USER) >= 3 else None
+GIT_USER_RE = re.compile(r"^Git user: .*$", re.M)
+# Addresses Claude Code itself writes into prompts and that are not personal.
+SAFE_EMAILS = {"noreply@anthropic.com"}
+
+
+def redact(text: str) -> str:
+    text = EMAIL_RE.sub(lambda m: m.group(0) if m.group(0) in SAFE_EMAILS else "<EMAIL>", text)
+    text = UUID_RE.sub("<UUID>", text)
+    text = HEX_RE.sub("<HEX>", text)
+    text = TMP_RE.sub("<TMPDIR>", text)
+    text = HOME_RE.sub("~", text)
+    text = SLUG_RE.sub("-Users-<USER>", text)
+    text = GIT_USER_RE.sub("Git user: <GIT_USER>", text)
+    return USER_RE.sub("<USER>", text) if USER_RE else text
+
+
+def find_leaks(text: str) -> list[str]:
+    leaks = [m for m in EMAIL_RE.findall(text) if m not in SAFE_EMAILS]
+    leaks += UUID_RE.findall(text) + HOME_RE.findall(text) + TMP_RE.findall(text)
+    leaks += USER_RE.findall(text) if USER_RE else []
+    return leaks
+
+
+# --------------------------------------------------------------------------- request analysis
+
+PART_MARKERS = [
+    ("environment", r"^# Environment\nYou have been invoked"),
+    ("model", r"^You are powered by the model"),
+    ("tools-added", r"^The following tools just became available"),
+    ("deferred-tools", r"^The following deferred tools are now available"),
+    ("agent-types", r"^Available agent types for the Agent tool"),
+    ("agent-parallel-note", r"^When you launch multiple agents"),
+    ("mcp-instructions", r"^# MCP Server Instructions"),
+    ("skills", r"^The following skills are available for use with the Skill tool"),
+    ("mcp-skills", r"^The skills below are served by MCP servers"),
+    ("permission-mode", r"^While [\w ]+ mode is active"),
+    ("date", r"^Today's date is"),
+    ("claude-md", r"^Codebase and user instructions are shown below"),
+    ("user-context", r"^As you answer the user's questions"),
+    ("attribution", r"^Attribution for git commits"),
+    ("toolsearch-unavailable", r"^ToolSearch is no longer available"),
+]
+_MARKER_RE = re.compile("|".join(f"(?P<{k.replace('-', '_')}>{p})" for k, p in PART_MARKERS), re.M)
+
+
+@dataclass
+class Part:
+    key: str
+    text: str
+
+
+def split_parts(text: str) -> list[Part]:
+    """Split a system turn or reminder into named parts by their opening lines."""
+    hits = [(m.start(), (m.lastgroup or "other").replace("_", "-")) for m in _MARKER_RE.finditer(text)]
+    parts, starts = [], [h[0] for h in hits]
+    if not hits or text[: starts[0]].strip():
+        head = text[: starts[0]] if hits else text
+        if head.strip():
+            parts.append(Part("other", head.strip("\n")))
+    for i, (start, key) in enumerate(hits):
+        end = starts[i + 1] if i + 1 < len(starts) else len(text)
+        parts.append(Part(key, text[start:end].strip("\n")))
+    return parts
+
+
+def strip_reminder(text: str) -> str:
+    return re.sub(r"^\s*<system-reminder>\n?|\n?</system-reminder>\s*$", "", text)
+
+
+@dataclass
+class Request:
+    body: dict
+    headers: dict
+    system: list[dict] = field(init=False)
+    tools: list[dict] = field(init=False)
+    turn_parts: list[Part] = field(init=False)
+    reminder_parts: list[Part] = field(init=False)
+    added_tools: list[str] = field(init=False)
+    user_text: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        raw = self.body.get("system") or []
+        self.system = [{"type": "text", "text": raw}] if isinstance(raw, str) else list(raw)
+        self.tools = self.body.get("tools") or []
+        self.turn_parts, self.reminder_parts, self.added_tools, user = [], [], [], []
+        for msg in self.body.get("messages", []):
+            content = msg.get("content")
+            blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
+            for b in blocks:
+                if b.get("type") == "tool_addition":
+                    self.added_tools.append(b.get("tool", {}).get("definition", {}).get("name", "?"))
+                elif b.get("type") == "text":
+                    t = b.get("text", "")
+                    if msg.get("role") == "system":
+                        self.turn_parts += split_parts(t)
+                    elif "<system-reminder>" in t:
+                        self.reminder_parts += split_parts(strip_reminder(t))
+                    else:
+                        user.append(t)
+        self.user_text = "\n".join(user)
+
+    @property
+    def main_prompt(self) -> str:
+        return self.system[-1].get("text", "") if self.system else ""
+
+    @property
+    def identity(self) -> str:
+        texts = [b.get("text", "") for b in self.system]
+        return next((t for t in texts[:-1] if t.startswith("You are")), "")
+
+    def parts(self, key: str) -> list[Part]:
+        return [p for p in self.turn_parts + self.reminder_parts if p.key == key]
+
+    def has(self, key: str) -> bool:
+        return bool(self.parts(key))
+
+    @property
+    def has_git_status(self) -> bool:
+        return any("gitStatus" in p.text or "This is the git status" in p.text for p in self.parts("user-context"))
+
+
+def load_requests(sink: Path) -> list[Request]:
+    reqs = []
+    for f in sorted(sink.glob("*_v1_messages.json")):
+        hf = f.with_name(f.name.replace(".json", ".headers.json"))
+        reqs.append(Request(json.loads(f.read_text()), json.loads(hf.read_text()) if hf.exists() else {}))
+    return reqs
+
+
+def main_request(reqs: list[Request]) -> Request | None:
+    """The first request that carries the user's 'hi'; later ones are retries and a fallback."""
+    return next((r for r in reqs if r.user_text.strip() == "hi"), reqs[0] if reqs else None)
+
+
+# --------------------------------------------------------------------------- markdown helpers
+
+def chars(n: int) -> str:
+    return f"{n:,}"
+
+
+def tok(n: int) -> str:
+    return f"~{round(n / 4 / 100) / 10:g}k" if n >= 400 else f"~{round(n / 4)}"
+
+
+def fence(text: str) -> str:
+    ticks = "````" if "```" in text else "```"
+    return f"{ticks}text\n{text}\n{ticks}"
+
+
+def part_summary(parts: list[Part]) -> str:
+    return ", ".join(f"{p.key} ({chars(len(p.text))})" for p in parts) or "—"
+
+
+def tool_chars(r: Request) -> tuple[int, int]:
+    return (sum(len(t.get("description", "")) for t in r.tools),
+            sum(len(json.dumps(t.get("input_schema", {}))) for t in r.tools))
+
+
+# --------------------------------------------------------------------------- summarize
+
+def render_matrix(version: str, model: str, runs: dict[str, list[Request]], scs: dict[str, Scenario]) -> str:
+    out = [f"# Request matrix — Claude Code {version}", "",
+           f"Model `{model}`. Prompt `hi`. One row per scenario; sizes are characters, tokens ≈ chars/4.",
+           "Generated by `pico-dev/scripts/capture.py summarize`, redacted. Markers: "
+           f"`{CUSTOM}` = text passed to `--system-prompt`, `{APPEND}` = `--append-system-prompt`, "
+           f"`{FILE_PROMPT}` = `--system-prompt-file`.", "",
+           "| Scenario | Flags | `system[]` blocks (chars) | Main prompt | Tools up front (n · desc+schema) "
+           "| Added / deferred | CLAUDE.md | Git status | Requests |",
+           "|---|---|---|---|---|---|---|---|---|"]
+    for name, reqs in runs.items():
+        r = main_request(reqs)
+        if r is None:
+            continue
+        sc = scs[name]
+        flags = " ".join(a if a else '""' for a in sc.args).replace(CUSTOM, "X").replace(APPEND, "Y")
+        flags = redact(flags).replace(str(CAPTURES), "…")
+        flags = re.sub(r"\S*system-prompt-file\.md", "FILE", flags) or "—"
+        main = r.main_prompt
+        kind = ("custom" if CUSTOM in main or FILE_PROMPT in main else "default") + (" + append" if APPEND in main else "")
+        d, s = tool_chars(r)
+        deferred = r.parts("deferred-tools")
+        n_def = len([ln for ln in deferred[0].text.splitlines()[1:] if ln.strip()]) if deferred else 0
+        out.append(f"| `{name}` | `{flags}` | {' · '.join(chars(len(b.get('text', ''))) for b in r.system)} "
+                   f"| {kind} ({chars(len(main))}) | {len(r.tools)} · {chars(d + s)} "
+                   f"| {len(r.added_tools)} / {n_def} | {'yes' if r.has('claude-md') else 'no'} "
+                   f"| {'yes' if r.has_git_status else 'no'} | {len(reqs)} |")
+    out += ["", "## Context parts per scenario", "",
+            "Parts of the mid-conversation `role: \"system\"` turn and of the `<system-reminder>` blocks in the "
+            "first user message, with their sizes.", ""]
+    for name, reqs in runs.items():
+        r = main_request(reqs)
+        if r is None:
+            continue
+        out += [f"### `{name}` — {scs[name].note}", "",
+                f"- Identity block: {redact(r.identity) or '—'}",
+                f"- Tools up front: {', '.join(t.get('name', '?') for t in r.tools) or '—'}",
+                f"- Tools added in the system turn: {', '.join(r.added_tools) or '—'}",
+                f"- System turn: {part_summary(r.turn_parts)}",
+                f"- Reminders: {part_summary(r.reminder_parts)}",
+                f"- Params: {request_params(r)}",
+                f"- `anthropic-beta`: {r.headers.get('anthropic-beta', '—')}", ""]
+    default = runs.get("print-default")
+    if default:
+        out += ["## Retries and fallback (`print-default`)", "",
+                "The stub answers every request with HTTP 400. What Claude Code sent next:", "",
+                "| # | Tools up front | System turn | Reminder parts | Main prompt chars |", "|---|---|---|---|---|"]
+        for i, r in enumerate(default):
+            out.append(f"| {i} | {len(r.tools)} | {'yes' if r.turn_parts else 'no'} "
+                       f"| {', '.join(p.key for p in r.reminder_parts) or '—'} | {chars(len(r.main_prompt))} |")
+        out.append("")
+    return "\n".join(out)
+
+
+def request_params(r: Request) -> str:
+    keep = ("max_tokens", "thinking", "output_config", "context_management", "stream", "temperature")
+    return "; ".join(f"`{k}`={json.dumps(r.body[k])}" for k in keep if k in r.body) or "—"
+
+
+def render_system(version: str, mode: str, runs: dict[str, list[Request]]) -> str:
+    out = [f"# System prompt — {mode} mode, Claude Code {version}", "",
+           f"Verbatim `system[]` blocks of the first request of `{mode}-default` (redacted). "
+           "Block order matters: Anthropic caches the prefix tools → system → messages.", ""]
+    r = main_request(runs.get(f"{mode}-default", []))
+    if r is None:
+        return "\n".join(out + ["_No capture._", ""])
+    for i, b in enumerate(r.system):
+        text = b.get("text", "")
+        out += [f"## `system[{i}]` — {chars(len(text))} chars ({tok(len(text))} tokens), "
+                f"cache_control `{json.dumps(b.get('cache_control'))}`", "", fence(redact(text)), ""]
+    out += render_diffs(mode, r, runs)
+    custom = main_request(runs.get(f"{mode}-system-prompt", []))
+    if custom:
+        out += ["## With `--system-prompt`", "",
+                "Only the last block changes; the billing header and identity block stay:", ""]
+        out += [f"- `system[{i}]`: {redact(b.get('text', ''))[:90]!r}" for i, b in enumerate(custom.system)]
+        out.append("")
+    return "\n".join(out)
+
+
+def _diff(a: str, b: str, label_a: str, label_b: str) -> str:
+    lines = difflib.unified_diff(a.splitlines(), b.splitlines(), label_a, label_b, n=1, lineterm="")
+    return "\n".join(lines)
+
+
+def render_diffs(mode: str, base: Request, runs: dict[str, list[Request]]) -> list[str]:
+    """What each flag changes in the default main prompt and identity block (custom prompts skipped)."""
+    out = ["## What flags change in these blocks", "",
+           f"Unified diffs against `{mode}-default` (identity block and main prompt). Scenarios that replace the "
+           "prompt are left out; see the matrix for them.", ""]
+    other = "print" if mode == "interactive" else None
+    names = [n for n in runs if n.startswith(f"{mode}-") and n != f"{mode}-default"]
+    if other and f"{other}-default" in runs:
+        names.insert(0, f"{other}-default")
+    for name in names:
+        r = main_request(runs[name])
+        if r is None or CUSTOM in r.main_prompt or FILE_PROMPT in r.main_prompt:
+            continue
+        d = "\n".join(x for x in (_diff(base.identity, r.identity, "identity", name),
+                                   _diff(base.main_prompt, r.main_prompt, "main prompt", name)) if x)
+        out += [f"### `{name}`", "", fence(redact(d)) if d else "_No change._", ""]
+    return out
+
+
+def render_part(p: Part) -> str:
+    """Redacted text of one context part; long third-party lists are condensed to names and sizes."""
+    return redact(_condense(p))
+
+
+def _condense(p: Part) -> str:
+    if p.key == "skills" or p.key == "mcp-skills":
+        lines = [ln for ln in p.text.splitlines() if re.match(r"^- [^:\s]+:", ln)]
+        listing = "\n".join(f"- {ln[2:].split(':', 1)[0]}: {chars(len(ln))} chars" for ln in lines)
+        return f"{p.text.splitlines()[0]}\n\n{listing}\n\n(descriptions omitted; {len(lines)} skills)"
+    if p.key == "mcp-instructions":
+        heads = re.split(r"^## ", p.text, flags=re.M)
+        listing = "\n".join(f"## {h.splitlines()[0]} — {chars(len(h))} chars" for h in heads[1:])
+        return f"{heads[0].strip()}\n\n{listing}\n\n(server instructions omitted)"
+    if p.key == "claude-md":
+        chunks = re.split(r"^(Contents of .*?:)\n", p.text, flags=re.M)
+        body = [chunks[0].strip()]
+        for head, content in zip(chunks[1::2], chunks[2::2]):
+            body.append(f"{head}\n\n<CLAUDE_MD: {chars(len(content.strip()))} chars>")
+        return "\n\n".join(body)
+    if p.key == "user-context":
+        return re.sub(r"(# userEmail\n).*?(?=\n# |\Z)", r"\1<USER_EMAIL_CONTEXT>", p.text, flags=re.S)
+    return p.text
+
+
+def render_context(version: str, mode: str, runs: dict[str, list[Request]]) -> str:
+    r = main_request(runs.get(f"{mode}-default", []))
+    out = [f"# Context outside the system prompt — {mode} mode, Claude Code {version}", "",
+           f"From the first request of `{mode}-default`, redacted. Skill and MCP descriptions are reduced to "
+           "names and sizes; CLAUDE.md bodies to their sizes.", ""]
+    if r is None:
+        return "\n".join(out + ["_No capture._", ""])
+    for title, parts in (("Mid-conversation system turn (`role: \"system\"`)", r.turn_parts),
+                         ("`<system-reminder>` blocks in the first user message", r.reminder_parts)):
+        out += [f"## {title}", ""]
+        if not parts:
+            out += ["_None in this request._", ""]
+        for p in parts:
+            out += [f"### `{p.key}` — {chars(len(p.text))} chars ({tok(len(p.text))} tokens)", "",
+                    fence(render_part(p)), ""]
+    if r.added_tools:
+        out += ["## Tools added in the system turn (`tool_addition` blocks)", "",
+                ", ".join(f"`{n}`" for n in r.added_tools), ""]
+    return "\n".join(out)
+
+
+def render_tools(version: str, mode: str, runs: dict[str, list[Request]]) -> str:
+    r = main_request(runs.get(f"{mode}-default", []))
+    out = [f"# Tool definitions — {mode} mode, Claude Code {version}", "",
+           f"The `tools` array of the first request of `{mode}-default`. Built-in descriptions are verbatim "
+           "(redacted); MCP tools are reduced to sizes. Tools Claude Code defers are not in this array: "
+           "their names arrive in the context (see `context-*.md`) and their schemas load through ToolSearch.", ""]
+    if r is None:
+        return "\n".join(out + ["_No capture._", ""])
+    out += ["| Tool | Description chars | Schema chars | Parameters |", "|---|---|---|---|"]
+    for t in r.tools:
+        props = ", ".join(f"`{p}`" for p in (t.get("input_schema", {}).get("properties") or {}))
+        out.append(f"| `{t.get('name')}` | {chars(len(t.get('description', '')))} "
+                   f"| {chars(len(json.dumps(t.get('input_schema', {}))))} | {props or '—'} |")
+    d, s = tool_chars(r)
+    out += ["", f"Total: {len(r.tools)} tools, {chars(d)} description + {chars(s)} schema chars "
+                f"({tok(d + s)} tokens).", ""]
+    for t in r.tools:
+        name = t.get("name", "?")
+        if name.startswith("mcp__"):
+            continue
+        out += [f"## `{name}`", "", fence(redact(t.get("description", ""))), ""]
+    return "\n".join(out)
+
+
+def cmd_summarize(ns: argparse.Namespace) -> int:
+    version = ns.version or cc_version()
+    root = CAPTURES / version
+    if not root.is_dir():
+        print(f"no captures in {root}; run `capture.py run` first", file=sys.stderr)
+        return 2
+    meta = json.loads((root / "meta.json").read_text()) if (root / "meta.json").exists() else {}
+    scs = {s.name: s for s in scenarios(root / "system-prompt-file.md")}
+    runs = {name: load_requests(root / name) for name in scs if (root / name).is_dir()}
+    dest = EVIDENCE / version
+    dest.mkdir(parents=True, exist_ok=True)
+    files = {"matrix.md": render_matrix(version, meta.get("model", "?"), runs, scs)}
+    for mode in ("print", "interactive"):
+        files[f"system-prompt-{mode}.md"] = render_system(version, mode, runs)
+        files[f"context-{mode}.md"] = render_context(version, mode, runs)
+        files[f"tools-{mode}.md"] = render_tools(version, mode, runs)
+    leaks = []
+    for name, text in files.items():
+        (dest / name).write_text(text.rstrip("\n") + "\n")
+        leaks += [f"{name}: {leak}" for leak in find_leaks(text)]
+    print(f"wrote {len(files)} files to {dest.relative_to(REPO_ROOT)}")
+    if leaks:
+        print("possible personal data left:\n  " + "\n  ".join(sorted(set(leaks))), file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_check_leaks(ns: argparse.Namespace) -> int:
+    paths = [Path(p) for p in ns.paths] or [PICO_DEV]
+    found = []
+    for base in paths:
+        for f in [base] if base.is_file() else sorted(base.rglob("*")):
+            if f.is_file() and ".captures" not in f.parts and f.suffix in {".md", ".py", ".json", ".toml"}:
+                found += [f"{f}: {leak}" for leak in find_leaks(f.read_text(errors="replace"))]
+    print("\n".join(found) or "no personal data patterns found")
+    return 1 if found else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("scenarios", help="list scenarios")
+    run = sub.add_parser("run", help="capture requests for scenarios (all by default)")
+    run.add_argument("--scenario", action="append", help="scenario name; repeatable")
+    run.add_argument("--model", default="claude-opus-5-5")
+    run.add_argument("--timeout", type=int, default=90, help="seconds per scenario")
+    summ = sub.add_parser("summarize", help="write redacted evidence from raw captures")
+    summ.add_argument("--version", help="Claude Code version folder (default: installed version)")
+    leaks = sub.add_parser("check-leaks", help="scan files for emails, UUIDs and home paths")
+    leaks.add_argument("paths", nargs="*")
+    ns = ap.parse_args(argv)
+    if ns.cmd == "scenarios":
+        for s in scenarios(Path("FILE")):
+            print(f"{s.name:36} {s.note}")
+        return 0
+    return {"run": cmd_run, "summarize": cmd_summarize, "check-leaks": cmd_check_leaks}[ns.cmd](ns)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

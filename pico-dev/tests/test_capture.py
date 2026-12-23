@@ -1,0 +1,233 @@
+"""Tests for pico-dev/scripts/capture.py and the integrity of the claude-prompts skill.
+
+Run: python3 -m unittest discover -s pico-dev/tests
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PICO_DEV = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PICO_DEV / "scripts"))
+
+import capture as cap  # noqa: E402  # pyright: ignore[reportMissingImports]
+
+SKILL = PICO_DEV / "skills" / "claude-prompts"
+PERMALINK_RE = re.compile(
+    r"https://github\.com/Piebald-AI/claude-code-system-prompts/blob/([0-9a-f]{40})/([^\s)#>]+)")
+FENCE_RE = re.compile(r"^(`{3,}).*?^\1\s*$", re.M | re.S)
+LINK_RE = re.compile(r"\]\(([^)\s]+)\)|^\[[^\]]+\]:\s*(\S+)", re.M)
+# Fixture values are assembled at runtime so this file never contains a literal leak pattern.
+HOME = "/Users/" + "someone"
+EMAIL = "someone" + "@example.com"
+UUID = "-".join(["12345678", "1234", "1234", "1234", "123456789abc"])
+
+
+def request(user_text: str = "hi", *, system_turn: str = "", reminders: tuple[str, ...] = (),
+            model: str = "claude-opus-5-5", tools: int = 2) -> dict:
+    user = [{"type": "text", "text": f"<system-reminder>\n{r}\n</system-reminder>\n"} for r in reminders]
+    user.append({"type": "text", "text": user_text})
+    messages = [{"role": "user", "content": user}]
+    if system_turn:
+        messages.append({"role": "system", "content": [{"type": "text", "text": system_turn}]})
+    return {
+        "model": model, "max_tokens": 128000, "stream": True,
+        "system": [{"type": "text", "text": "x-anthropic-billing-header: cc_version=9.9.9;"},
+                   {"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude.",
+                    "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+                   {"type": "text", "text": "\nYou are an agent working with the user.\n\n# Harness\n - bullet",
+                    "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+        "tools": [{"name": f"Tool{i}", "description": "Does a thing.",
+                   "input_schema": {"type": "object", "properties": {"x": {"type": "string"}}}}
+                  for i in range(tools)],
+        "messages": messages,
+        "metadata": {"user_id": json.dumps({"device_id": "a" * 64, "session_id": UUID})},
+    }
+
+
+SYSTEM_TURN = (
+    "# Environment\nYou have been invoked in the following environment: \n"
+    f" - Primary working directory: {HOME}/Projects/x\n - Shell: bash\n\n"
+    "You are powered by the model named Opus 5.5.\n\n"
+    "Available agent types for the Agent tool:\n- Explore: read-only (Tools: Read)\n\n"
+    "The following skills are available for use with the Skill tool:\n\n- code-review: Review diffs.\n"
+    "- simplify: Clean up code.\n\n"
+    "Today's date is 2026-01-01."
+)
+REMINDERS = (
+    "Codebase and user instructions are shown below. Be sure to adhere to these instructions.\n\n"
+    f"Contents of {HOME}/.claude/CLAUDE.md (user's private global instructions for all projects):\n\n"
+    "# Secret preferences\nalways use jq\n",
+    "As you answer the user's questions, you can use the following context:\n# userEmail\n"
+    f"The user's email address is {EMAIL}.\n# gitStatus\nCurrent branch: main\n\nGit user: Someone\n",
+    "Attribution for git commits and pull requests you create from here on:\n"
+    "Co-Authored-By: Claude <noreply@anthropic.com>",
+)
+
+
+class RedactionTests(unittest.TestCase):
+    def test_personal_patterns_are_replaced(self) -> None:
+        text = (f"mail {EMAIL} id {UUID} dev " + "f" * 64 +
+                f" path {HOME}/x tmp /private/var/" + "folders/ab/cd/T/x slug -Users-someone-Projects-x\n"
+                "Git user: Someone Else")
+        out = cap.redact(text)
+        for leaked in (EMAIL, UUID, "f" * 64, HOME, "/var/" + "folders",
+                       "-Users-someone-", "Someone Else"):
+            self.assertNotIn(leaked, out)
+        for placeholder in ("<EMAIL>", "<UUID>", "<HEX>", "~/x", "<TMPDIR>", "-Users-<USER>",
+                            "Git user: <GIT_USER>"):
+            self.assertIn(placeholder, out)
+
+    def test_anthropic_noreply_is_kept(self) -> None:
+        self.assertIn("noreply@anthropic.com", cap.redact("Co-Authored-By: Claude <noreply@anthropic.com>"))
+
+    def test_local_username_is_replaced(self) -> None:
+        if cap.USER_RE is None:
+            self.skipTest("USER too short to redact safely")
+        self.assertNotIn(cap.USER, cap.redact(f"hello {cap.USER} there").replace("<USER>", ""))
+
+    def test_find_leaks_flags_raw_and_accepts_placeholders(self) -> None:
+        self.assertTrue(cap.find_leaks(f"contact {EMAIL}"))
+        self.assertTrue(cap.find_leaks(f"{HOME}/project"))
+        self.assertEqual(cap.find_leaks(cap.redact(f"{EMAIL} {HOME}/x")), [])
+        self.assertEqual(cap.find_leaks("placeholder /Users/<name>/x and <EMAIL>"), [])
+
+
+class ParsingTests(unittest.TestCase):
+    def test_split_parts_names_each_part(self) -> None:
+        keys = [p.key for p in cap.split_parts(SYSTEM_TURN)]
+        self.assertEqual(keys, ["environment", "model", "agent-types", "skills", "date"])
+
+    def test_text_before_first_marker_is_kept_as_other(self) -> None:
+        parts = cap.split_parts("Unknown header\n\nToday's date is 2026-01-01.")
+        self.assertEqual([p.key for p in parts], ["other", "date"])
+
+    def test_request_classifies_turn_reminders_and_user_text(self) -> None:
+        r = cap.Request(request(system_turn=SYSTEM_TURN, reminders=REMINDERS), {})
+        self.assertEqual(r.user_text, "hi")
+        self.assertEqual([p.key for p in r.reminder_parts], ["claude-md", "user-context", "attribution"])
+        self.assertTrue(r.has_git_status)
+        self.assertEqual(r.identity, "You are Claude Code, Anthropic's official CLI for Claude.")
+        self.assertTrue(r.main_prompt.startswith("\nYou are an agent"))
+
+    def test_main_request_skips_quota_probe(self) -> None:
+        probe = cap.Request({"model": "claude-haiku", "max_tokens": 1, "system": "",
+                             "messages": [{"role": "user", "content": "quota"}]}, {})
+        main = cap.Request(request(), {})
+        self.assertIs(cap.main_request([probe, main]), main)
+
+    def test_condensed_parts_hide_bodies(self) -> None:
+        r = cap.Request(request(system_turn=SYSTEM_TURN, reminders=REMINDERS), {})
+        claude_md = cap.render_part(r.parts("claude-md")[0])
+        self.assertNotIn("Secret preferences", claude_md)
+        self.assertIn("<CLAUDE_MD:", claude_md)
+        self.assertNotIn(HOME, claude_md)
+        skills = cap.render_part(r.parts("skills")[0])
+        self.assertIn("- code-review:", skills)
+        self.assertNotIn("Review diffs", skills)
+        context = cap.render_part(r.parts("user-context")[0])
+        self.assertNotIn(EMAIL, context)
+
+    def test_clean_env_drops_parent_session_variables(self) -> None:
+        sc = cap.Scenario("x", "print", (), "", (("ANTHROPIC_API_KEY", "dummy"),))
+        with mock.patch.dict("os.environ", {"CLAUDECODE": "1", "CLAUDE_EFFORT": "xhigh",
+                                            "ANTHROPIC_DEFAULT_OPUS_MODEL": "m", "PATH": "/bin"}, clear=True):
+            env = cap.clean_env(sc, "http://127.0.0.1:1")
+        self.assertEqual(env, {"PATH": "/bin", "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
+                               "ANTHROPIC_API_KEY": "dummy"})
+
+    def test_scenario_names_are_unique(self) -> None:
+        names = [s.name for s in cap.scenarios(Path("f"))]
+        self.assertEqual(len(names), len(set(names)))
+
+
+class SummarizeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        root = self.tmp / ".captures" / "9.9.9"
+        bodies = {
+            "print-default": [request(system_turn=SYSTEM_TURN, reminders=REMINDERS)] * 2,
+            "interactive-default": [
+                {"model": "claude-haiku", "max_tokens": 1, "system": "",
+                 "messages": [{"role": "user", "content": "quota"}]},
+                request(system_turn=SYSTEM_TURN, reminders=REMINDERS)],
+        }
+        for name, reqs in bodies.items():
+            (root / name).mkdir(parents=True)
+            for i, body in enumerate(reqs):
+                (root / name / f"{i:02d}_v1_messages.json").write_text(json.dumps(body))
+                (root / name / f"{i:02d}_v1_messages.headers.json").write_text(json.dumps({"anthropic-beta": "b1"}))
+        (root / "meta.json").write_text(json.dumps({"version": "9.9.9", "model": "claude-opus-5-5"}))
+
+    def summarize(self) -> dict[str, str]:
+        with mock.patch.multiple(cap, REPO_ROOT=self.tmp, CAPTURES=self.tmp / ".captures",
+                                 EVIDENCE=self.tmp / "evidence"):
+            with mock.patch("sys.stdout"):
+                self.assertEqual(cap.cmd_summarize(argparse.Namespace(version="9.9.9")), 0)
+        return {p.name: p.read_text() for p in sorted((self.tmp / "evidence" / "9.9.9").iterdir())}
+
+    def test_writes_all_files_without_leaks(self) -> None:
+        files = self.summarize()
+        self.assertEqual(set(files), {"matrix.md", "system-prompt-print.md", "system-prompt-interactive.md",
+                                      "context-print.md", "context-interactive.md", "tools-print.md",
+                                      "tools-interactive.md"})
+        for name, text in files.items():
+            self.assertEqual(cap.find_leaks(text), [], name)
+        self.assertIn("| `interactive-default` |", files["matrix.md"])
+        self.assertIn("## Retries and fallback", files["matrix.md"])
+
+    def test_output_is_deterministic(self) -> None:
+        self.assertEqual(self.summarize(), self.summarize())
+
+
+class SkillIntegrityTests(unittest.TestCase):
+    def docs(self) -> list[Path]:
+        return sorted(SKILL.rglob("*.md"))
+
+    def test_skill_frontmatter(self) -> None:
+        head = (SKILL / "SKILL.md").read_text().split("---")[1]
+        self.assertRegex(head, r"(?m)^name: claude-prompts$")
+        self.assertRegex(head, r"(?m)^description: .{50,}")
+        self.assertLess(len((SKILL / "SKILL.md").read_text().splitlines()), 500)
+
+    def test_relative_links_stay_inside_the_skill_and_resolve(self) -> None:
+        for doc in self.docs():
+            prose = FENCE_RE.sub("", doc.read_text())  # verbatim prompt text in fences is not a link
+            for m in LINK_RE.finditer(prose):
+                target = m.group(1) or m.group(2)
+                if re.match(r"^(https?:|mailto:|#)", target):
+                    continue
+                path = (doc.parent / target.split("#")[0]).resolve()
+                self.assertTrue(path.is_relative_to(SKILL.resolve()), f"{doc.name}: {target} leaves the skill")
+                self.assertTrue(path.exists(), f"{doc.name}: broken link {target}")
+
+    def test_catalog_permalinks_exist_at_pinned_commit(self) -> None:
+        if shutil.which("git") is None:
+            self.skipTest("git not available")
+        cited = {(m.group(1), m.group(2)) for doc in self.docs() for m in PERMALINK_RE.finditer(doc.read_text())}
+        self.assertTrue(cited)
+        for sha, path in sorted(cited):
+            ok = subprocess.run(["git", "-C", str(PICO_DEV), "cat-file", "-e", f"{sha}:{path}"],
+                                capture_output=True).returncode == 0
+            self.assertTrue(ok, f"{path} missing at {sha[:7]}")
+
+    def test_committed_files_have_no_personal_data(self) -> None:
+        leaks = []
+        for f in sorted(PICO_DEV.rglob("*")):
+            if f.is_file() and ".captures" not in f.parts and "__pycache__" not in f.parts:
+                leaks += [f"{f.relative_to(PICO_DEV)}: {x}" for x in cap.find_leaks(f.read_text(errors="replace"))]
+        self.assertEqual(leaks, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

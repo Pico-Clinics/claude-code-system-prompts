@@ -1,0 +1,46 @@
+# pico-dev
+
+Our additions to this fork of [Piebald-AI/claude-code-system-prompts](https://github.com/Piebald-AI/claude-code-system-prompts).
+Everything we add lives in this folder, so upstream updates merge cleanly.
+
+| Path | What |
+|---|---|
+| `skills/claude-prompts/` | **`/claude-prompts` skill**: how Claude Code builds its prompts, tools, agents, skills and context, with redacted evidence from real requests. Self-contained: copy the folder to use it elsewhere |
+| `scripts/capture.py` | Captures the exact API requests `claude` sends, via a localhost stub (nothing reaches Anthropic), and writes redacted evidence |
+| `tests/` | `python3 -m unittest discover -s pico-dev/tests` |
+| `.captures/` | Raw, **unredacted** captures (gitignored) |
+
+## Use the skill in another repo
+
+```bash
+mkdir -p <other-repo>/.claude/skills
+cp -R pico-dev/skills/claude-prompts <other-repo>/.claude/skills/
+```
+
+Then in that repo, `/claude-prompts <question>`, or just ask about Claude Code's prompts and Claude loads it when
+relevant. For every project on this machine, copy it to `~/.claude/skills/` instead.
+
+In **this** repo `.claude/` is gitignored by upstream's `.gitignore`, which is why the skill lives here rather than in
+`.claude/skills/`.
+
+## Refresh the evidence after a Claude Code update
+
+```bash
+python3 -I pico-dev/scripts/capture.py run         # ~1 minute, 19 scenarios
+python3 -I pico-dev/scripts/capture.py summarize   # → skills/claude-prompts/evidence/<version>/
+```
+
+See [docs/10-capture-method.md](skills/claude-prompts/docs/10-capture-method.md).
+
+## Syncing with upstream
+
+```bash
+git fetch upstream && git switch main && git merge upstream/main && git push origin main
+```
+
+- Don't edit upstream-owned files (`README.md`, `CLAUDE.md`, `.gitignore`, `system-prompts/`, `tools/`, changelogs).
+  Keep all changes in `pico-dev/` so merges never conflict.
+- Never use `gh repo sync --force`: it hard-resets the fork to upstream and deletes our commits. Plain `gh repo sync`
+  refuses once `main` has our commits.
+- `gh` in this clone defaults to the fork (`gh repo set-default Pico-Clinics/claude-code-system-prompts`). Still pass
+  `--repo Pico-Clinics/claude-code-system-prompts` to `gh pr create` so a PR can't open against Piebald.
