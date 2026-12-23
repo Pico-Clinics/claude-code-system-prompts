@@ -22,6 +22,13 @@ catalog lags behind.
      `--allow-dangerously-skip-permissions`: without it, 2.1.357 refused the switch into bypass.
    - `print-memory-agent-*` are step scenarios too. The stub answers the first main request with an Agent call
      (`general-purpose`, `Explore` or `fork`), so the subagent's own first request is captured.
+   - `print-agent-custom-as-subagent` and `print-nested-agents*` are step scenarios as well. A scripted reply marked
+     `sub:` answers a subagent's first request (marked `cc_is_subagent=true`, no assistant turn yet), which is how a
+     subagent spawns the next layer. `:foreground` sets `run_in_background: false`, so the layers start in order.
+     Unmarked replies go to the main agent only.
+   - `*-agent-*` (other than `print-memory-agent-*`) run the session as an agent: a probe agent defined with
+     `--agents` JSON and chosen with `--agent`, or a built-in. `*-agent-baseline` passes the probe's prompt text with
+     `--system-prompt` in the same run, for an exact comparison.
    - `*-memory*` point auto-memory at a new temp folder holding a seeded `MEMORY.md` and one topic file. They pass
      `autoMemoryEnabled` (`true`, or `false` in `*-memory-off`) and `autoMemoryDirectory` in the per-run
      `--settings`, so the user's setting and memory files play no part. The folder goes to the Trash after the run.
@@ -31,7 +38,8 @@ catalog lags behind.
      settle, and the transcript of the session they created is moved to the Trash.
 3. The stub saves each request body plus an **allow-list of headers** (`anthropic-beta`, `anthropic-version`,
    `user-agent`, `x-app`), then answers HTTP 400, except in the step scenarios (`print-switch-*`,
-   `print-memory-agent-*`, above). Auth headers are never written.
+   `print-memory-agent-*`, `print-agent-custom-as-subagent`, `print-nested-agents*`, above). Auth headers are never
+   written.
    No request body reaches Anthropic, because Messages API calls go to the stub. Claude Code's own telemetry and
    feature-flag traffic is not redirected.
 4. `run` writes, per scenario, the raw requests, `run.log` and `status.json` (request count, failed steps, every
@@ -40,8 +48,8 @@ catalog lags behind.
 5. `summarize` picks the **first** request carrying the user's `hi`. It skips the interactive quota probe, the retries
    and the flattened fallback ([01](01-request-anatomy.md)). It then writes redacted Markdown into
    `evidence/<version>/`, including `modes.md` (`-p` vs interactive), `models.md` (per-model diff,
-   [12](12-prompts-by-model.md)), `permission-modes.md` ([13](13-permission-modes.md)) and `memory.md`
-   ([14](14-auto-memory.md)). A scenario that is
+   [12](12-prompts-by-model.md)), `permission-modes.md` ([13](13-permission-modes.md)), `memory.md`
+   ([14](14-auto-memory.md)) and `agents.md` ([15](15-agent-as-main-session.md)). A scenario that is
    missing or failed is listed under "Not captured or failed" in `matrix.md`.
 6. A difference seen in only one capture may be start-up timing (feature flags, MCP servers still connecting).
    Re-run that scenario before you trust it.

@@ -56,6 +56,11 @@ alias cpico=<clone>/pico-dev/bin/claude-pico   # in your shell rc; not `cc`, whi
   - It refuses `--system-prompt` and `--system-prompt-file` (exit 2). To add text, use `--append-system-prompt[-file]`.
     For a different prompt, run plain `claude`.
   - It exits 1 if the prompt file is missing or empty.
+  - **`--agent X` gets our prompt, not `X`'s.** Our file replaces the agent's prompt, while the agent still sets the
+    tools, and the model unless `--model` is given. The launcher warns once on stderr and still runs (measured,
+    [docs/15](../skills/claude-prompts/docs/15-agent-as-main-session.md)). For `X`'s own prompt, run plain
+    `claude --agent X`. A built-in such as `Explore` keeps the native prompt even under plain `claude`, so with the
+    launcher it means our prompt plus Explore's read-only tools.
 - **Version check.** If `claude --version` isn't the reviewed version (`reviewed=` in the launcher), it prints one
   warning on stderr and starts anyway. See [After a Claude Code update](#after-a-claude-code-update).
 - **New conversations only** (documented, `claude --help`).

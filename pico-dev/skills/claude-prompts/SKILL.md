@@ -1,6 +1,6 @@
 ---
 name: claude-prompts
-description: Knowledge base on how Claude Code builds what the model receives — system prompt sections, tool definitions, deferred tools, agents and subagent prompts, skills and slash commands, CLAUDE.md, auto-memory and other injected context, the CLI flags that change them (--system-prompt, --append-system-prompt, --tools, --bare, --setting-sources…), what each permission mode adds (plan, auto, bypassPermissions, acceptEdits, dontAsk, manual) and what switching mode mid-session sends, and how all of it differs between -p and interactive mode and between models (Opus, Sonnet, Haiku, Fable). Use when answering questions about Claude Code's prompts, tools, agents, skills or flags, or when writing a custom or minimal system prompt for Claude Code agents. Backed by captured requests from Claude Code 2.1.357 and the Piebald prompt catalog.
+description: Knowledge base on how Claude Code builds what the model receives — system prompt sections, tool definitions, deferred tools, agents and subagent prompts, skills and slash commands, CLAUDE.md, auto-memory and other injected context, the CLI flags that change them (--system-prompt, --append-system-prompt, --agent, --tools, --bare, --setting-sources…), what each permission mode adds (plan, auto, bypassPermissions, acceptEdits, dontAsk, manual) and what switching mode mid-session sends, and how all of it differs between -p and interactive mode and between models (Opus, Sonnet, Haiku, Fable). Use when answering questions about Claude Code's prompts, tools, agents, skills or flags, or when writing a custom or minimal system prompt for Claude Code agents. Backed by captured requests from Claude Code 2.1.357 and the Piebald prompt catalog.
 ---
 
 # Claude Code prompt knowledge
@@ -18,7 +18,10 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
    only, schema loaded on demand via ToolSearch.
 4. The biggest single piece of context is the **skills list** (~19k chars). Remove it with `--disable-slash-commands`.
 5. Subagents get **their own** system prompt (built-in or your agent file's body), not the main one. A fork is the
-   exception: it runs on the parent's, a `--system-prompt-file` included.
+   exception: it runs on the parent's, a `--system-prompt-file` included. `--agent <custom>` runs the whole session
+   on the agent's body. That's the same request `--system-prompt` sends, except the agent lists itself as a
+   subagent. A built-in name changes only the tools, and `--system-prompt(-file)` beats the agent's prompt. Subagents
+   nest up to three layers.
 6. The identity line changes by mode ("You are Claude Code, Anthropic's official CLI for Claude." interactive, "You
    are a Claude agent, built on Anthropic's Claude Agent SDK." `-p`) and can't be removed.
 7. `--tools X` restricts built-ins only (in `-p` you get exactly those; interactive also keeps `EndConversation`).
@@ -66,7 +69,8 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 | Is the prompt different for Opus 5.5 / 5.6, Sonnet, Haiku, Fable? Effort per model? | [docs/12-prompts-by-model.md](docs/12-prompts-by-model.md) |
 | What does each permission mode (plan, auto, bypassPermissions, acceptEdits, dontAsk) add? What happens when the mode changes mid-session, or a message arrives mid-run? | [docs/13-permission-modes.md](docs/13-permission-modes.md) |
 | Is auto-memory on, what does it add, and what survives `--system-prompt`? Do subagents get `MEMORY.md`? | [docs/14-auto-memory.md](docs/14-auto-memory.md) |
-| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), [modes.md](evidence/2.1.357/modes.md), [models.md](evidence/2.1.357/models.md), [permission-modes.md](evidence/2.1.357/permission-modes.md), [memory.md](evidence/2.1.357/memory.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
+| What does `claude --agent X` send, against `--system-prompt`? Skills and MCP under it? Can subagents spawn subagents? | [docs/15-agent-as-main-session.md](docs/15-agent-as-main-session.md) |
+| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), [modes.md](evidence/2.1.357/modes.md), [models.md](evidence/2.1.357/models.md), [permission-modes.md](evidence/2.1.357/permission-modes.md), [memory.md](evidence/2.1.357/memory.md), [agents.md](evidence/2.1.357/agents.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
 
 ## Rules when answering from this skill
 
