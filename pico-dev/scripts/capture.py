@@ -13,6 +13,8 @@ Usage (from the repo root; -I keeps the script's folder, PYTHON* variables and u
   python3 -I pico-dev/scripts/capture.py run [--scenario NAME]... [--model MODEL] [--timeout SECONDS]
       --model is the baseline; scenarios that pin a model (`*-model-*`, `print-mode-*-<model>`) ignore it.
       Run on a clean working tree and don't edit files meanwhile: the git status block is part of the request.
+  python3 -I pico-dev/scripts/capture.py run --prompt-file FILE [--scenario NAME]...
+      Sends FILE in the *-system-prompt-file scenarios only, into .captures/<cc-version>/custom/ (not summarized).
   python3 -I pico-dev/scripts/capture.py summarize [--version VERSION]
   python3 -I pico-dev/scripts/capture.py check-leaks [PATH ...]
 
@@ -565,11 +567,23 @@ def cmd_run(ns: argparse.Namespace) -> int:
     tree_id = hashlib.sha1(tree.encode()).hexdigest()[:12]
     root = CAPTURES / version
     root.mkdir(parents=True, exist_ok=True)
-    prompt_file = root / "system-prompt-file.md"
-    prompt_file.write_text(FILE_PROMPT + "\n")
-    chosen = [s for s in scenarios(prompt_file) if not ns.scenario or s.name in ns.scenario]
+    if ns.prompt_file:
+        # A prompt of your own runs only the scenarios that read a prompt file, and its captures go under custom/:
+        # `summarize` reads <version>/<scenario>/ only, so they never reach the committed evidence.
+        prompt_file = Path(ns.prompt_file).resolve()
+        if not prompt_file.is_file():
+            print(f"no such prompt file: {ns.prompt_file}", file=sys.stderr)
+            return 2
+        root = root / "custom"
+        root.mkdir(exist_ok=True)
+    else:
+        prompt_file = root / "system-prompt-file.md"
+        prompt_file.write_text(FILE_PROMPT + "\n")
+    chosen = [s for s in scenarios(prompt_file) if (not ns.scenario or s.name in ns.scenario)
+              and (not ns.prompt_file or s.name.endswith("-system-prompt-file"))]
     if not chosen:
-        print("no matching scenario; see `capture.py scenarios`", file=sys.stderr)
+        print("no matching scenario; see `capture.py scenarios` (with --prompt-file, only *-system-prompt-file ones)",
+              file=sys.stderr)
         return 2
     # All -p runs first. Then one discarded interactive session: in 2.1.357 the first interactive session after a
     # -p run left out feature-gated text (the Easel chart line and a code-review skill sentence) that every later
@@ -595,6 +609,7 @@ def cmd_run(ns: argparse.Namespace) -> int:
             print(line, flush=True)
     finally:
         stub.shutdown()
+        stub.server_close()
     (root / "meta.json").write_text(json.dumps({"version": version, "model": ns.model}, indent=1))
     status = 0
     if failed:
@@ -1603,6 +1618,8 @@ def main(argv: list[str] | None = None) -> int:
                      help="baseline model (default: %(default)s); scenarios that pin a model ignore it")
     run.add_argument("--timeout", type=int, default=90,
                      help="seconds per scenario; in print-switch-*, per step (default: %(default)s)")
+    run.add_argument("--prompt-file", help="send this file in the *-system-prompt-file scenarios (only those run); "
+                                           "captures go to .captures/<version>/custom/, which summarize ignores")
     summ = sub.add_parser("summarize", help="write redacted evidence from raw captures")
     summ.add_argument("--version", help="Claude Code version folder (default: installed version)")
     leaks = sub.add_parser("check-leaks", help="scan files for emails, ids, home and temp paths, git user names and "

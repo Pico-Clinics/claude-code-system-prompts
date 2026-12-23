@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Claude Code with pico-dev's trimmed main prompt (../prompts/general.md). Every claude option passes through.
+set -euo pipefail
+here=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+exec claude --system-prompt-file "$here/../prompts/general.md" "$@"

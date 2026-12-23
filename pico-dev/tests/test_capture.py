@@ -818,8 +818,11 @@ class RunTests(unittest.TestCase):
         self.assertTrue(status["problems"])
         self.assertEqual(line, f"print-switch-mid-turn: 1 request(s) — FAILED: {'; '.join(status['problems'])}")
 
-    def cmd_run(self, fake_run_one: object) -> tuple[int, str]:
-        ns = argparse.Namespace(scenario=["print-default", "print-append"], model="claude-opus-5-5", timeout=1)
+    def cmd_run(self, fake_run_one: object, scenario: tuple[str, ...] | None = ("print-default", "print-append"),
+                prompt_file: str | None = None) -> tuple[int, str]:
+        """cmd_run with run_one faked; scenario=None means every scenario, as when `run` gets no --scenario."""
+        ns = argparse.Namespace(scenario=None if scenario is None else list(scenario), model="claude-opus-5-5",
+                                timeout=1, prompt_file=prompt_file)
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.multiple(cap, CAPTURES=self.tmp / "captures", cc_version=mock.Mock(return_value="9.9.9"),
                                  tree_state=mock.Mock(return_value=""), run_one=mock.Mock(side_effect=fake_run_one)), \
@@ -857,6 +860,33 @@ class RunTests(unittest.TestCase):
     def test_cmd_run_succeeds_when_every_scenario_does(self) -> None:
         rc, _ = self.cmd_run(lambda stub, sc, model, sink, *a, **kw: self.write_status(sink, sc.name, True))
         self.assertEqual(rc, 0)
+
+    def test_prompt_file_runs_only_file_scenarios_under_custom(self) -> None:
+        prompt = self.tmp / "my prompt.md"
+        prompt.write_text("MY PROMPT\n")
+        calls = []
+
+        def fake_run_one(stub: object, sc: cap.Scenario, model: str, sink: Path, *a: object, **kw: object) -> str:
+            calls.append((sc.name, sc.args, sink))
+            return self.write_status(sink, sc.name, True)
+
+        rc, _ = self.cmd_run(fake_run_one, scenario=None, prompt_file=str(prompt))
+        self.assertEqual(rc, 0)
+        runs = [c for c in calls if c[0] != "warm-up"]
+        self.assertEqual([c[0] for c in runs], ["print-system-prompt-file", "interactive-system-prompt-file"])
+        custom = self.tmp / "captures" / "9.9.9" / "custom"
+        for name, args, sink in runs:
+            with self.subTest(name):
+                self.assertEqual(args, ("--system-prompt-file", str(prompt.resolve())))
+                self.assertEqual(sink, custom / name)
+        # The marker prompt is not written, and nothing lands where summarize looks.
+        self.assertEqual(sorted(p.name for p in (self.tmp / "captures" / "9.9.9").iterdir()), ["custom"])
+
+    def test_prompt_file_must_exist(self) -> None:
+        rc, output = self.cmd_run(lambda *a, **kw: self.fail("no scenario should run"), scenario=None,
+                                  prompt_file=str(self.tmp / "missing.md"))
+        self.assertEqual(rc, 2)
+        self.assertIn("no such prompt file", output)
 
 
 # --------------------------------------------------------------------------- stream-json steps

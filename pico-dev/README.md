@@ -6,6 +6,8 @@ Everything we add lives in this folder, so upstream updates merge cleanly.
 | Path | What |
 |---|---|
 | `skills/claude-prompts/` | **`/claude-prompts` skill**: how Claude Code builds its prompts, tools, agents, skills and context, with redacted evidence from real requests. Self-contained: copy the folder to use it elsewhere |
+| `prompts/general.md` | Our **trimmed main prompt**: the native one reviewed line by line, 47% shorter. See [prompts/README.md](prompts/README.md) |
+| `bin/claude-pico` | Launcher: `claude --system-prompt-file prompts/general.md`, every other option passed through |
 | `scripts/capture.py` | Captures the exact API requests `claude` sends, via a localhost stub (no request body reaches Anthropic; Claude Code's own telemetry isn't redirected), and writes redacted evidence |
 | `tests/` | `python3 -m unittest discover -s pico-dev/tests` |
 | `.captures/` | Raw, **unredacted** captures (gitignored) |
