@@ -28,15 +28,21 @@ All measured ([matrix][matrix], [modes][modes]) unless marked otherwise:
 - **Git status:** kept in interactive sessions. In `-p`, `--system-prompt-file` **drops it** (the
   `print-system-prompt-file` row).
 - **Lost with the rest of `system[2]`**, since the flag replaces the whole block:
-  - auto-memory's `# Memory` section (measured, [docs/08](../skills/claude-prompts/docs/08-cli-flags-and-overrides.md))
   - the paragraphs other models get ([docs/12](../skills/claude-prompts/docs/12-prompts-by-model.md))
   - live-only lines such as the WebSearch `mode` note ([docs/02](../skills/claude-prompts/docs/02-system-prompt.md))
-- **Subagents:** each gets its own prompt (documented, [docs/05](../skills/claude-prompts/docs/05-agents-and-subagents.md)).
-  A fork is the exception:
-  - it copies the parent's conversation (documented, docs/05)
-  - it shares the parent's prompt cache (catalog, [fork-usage][fork-usage])
-
-  So a fork runs on our prompt (inferred).
+- **Auto-memory:** the launcher changes no setting, so `autoMemoryEnabled` decides, as with plain `claude`
+  ([docs/14](../skills/claude-prompts/docs/14-auto-memory.md); all measured):
+  - **Off:** nothing about memory is sent, even when a `MEMORY.md` exists. Nothing is lost.
+  - **On:** the `# Memory` section is not sent, since it sits in `system[2]`. It tells the model where its memory
+    folder is and how to save to it. The `MEMORY.md` index still arrives, in a reminder. So the model can read saved
+    memories but isn't told to save new ones.
+- **Subagents:** each gets its own prompt (documented, [docs/05](../skills/claude-prompts/docs/05-agents-and-subagents.md)),
+  the same when ours replaces the main one (measured). With memory on, `general-purpose` still gets the `MEMORY.md`
+  index and Explore doesn't (measured, docs/14). A fork is the exception:
+  - It inherits the parent's conversation and "sees the same system prompt, tools, model, and message history as its
+    parent conversation" (documented, [sub-agents][fork-docs]). So it runs on our prompt, which the captures confirm
+    (measured, docs/14).
+  - Its first request "reuses the parent's prompt cache" (documented, [sub-agents][fork-docs]).
 
 ## Launch
 
@@ -90,16 +96,27 @@ Both files were captured against the local stub (measured). The raw output, unre
 `.captures/custom/<version>/`:
 
 ```bash
-python3 -I pico-dev/scripts/capture.py run --prompt-file pico-dev/prompts/general.md --scenario interactive-system-prompt-file
-python3 -I pico-dev/scripts/capture.py run --prompt-file pico-dev/prompts/print.md --scenario print-system-prompt-file
+python3 -I pico-dev/scripts/capture.py run --prompt-file pico-dev/prompts/general.md \
+  --scenario interactive-system-prompt-file --scenario interactive-memory-system-prompt-file
+python3 -I pico-dev/scripts/capture.py run --prompt-file pico-dev/prompts/print.md \
+  --scenario print-system-prompt-file --scenario print-memory-system-prompt-file \
+  --scenario print-memory-agent-general-purpose-system-prompt-file \
+  --scenario print-memory-agent-explore-system-prompt-file --scenario print-memory-agent-fork-system-prompt-file
 ```
 
 - `system[2]` is byte-for-byte identical to the file sent, and the identity line is the native one for its mode.
-- The tools up front match the evidence rows for `--system-prompt-file` ([matrix][matrix]): 12 tools and 28,792 chars
+- The tools up front equal the evidence rows for `--system-prompt-file` ([matrix][matrix]): 12 tools and 28,792 chars
   interactive, 13 and 30,784 in `-p`. CLAUDE.md is present in both. Git status is present interactive and absent in
   `-p`.
-- One difference in the `-p` capture: no `mcp__claude_ai_Claude_Docs__*` tools (3 added, 5 deferred in the evidence).
-  That claude.ai connector didn't load in that session. The evidence row with the marker prompt does list them.
+- With memory on, the main request has no `# Memory` section but carries the `MEMORY.md` reminder. The fork runs on
+  `print.md`. `general-purpose` and Explore run on their own prompts ([memory][memory]).
+- Two differences from the evidence. Both come from the claude.ai account, which served less in this session:
+  - **Skills list:** 9,198 chars interactive and 8,054 in `-p`, against 20,243 and 19,099. Only 4 of the 15
+    `anthropic-skills:*` entries came, names only (100 chars against 11,134).
+  - **Docs connector (`-p`):** no `mcp__claude_ai_Claude_Docs__*` tools (3 added, 5 deferred in the evidence), and
+    1,896 chars of MCP instructions against 3,800. That connector didn't load.
+
+  Neither comes from the prompt file. A native capture made the same day, `print-memory-off`, shows both gaps.
 
 ## After a Claude Code update
 
@@ -121,4 +138,5 @@ The launcher warns until the steps below are done.
 
 [matrix]: ../skills/claude-prompts/evidence/2.1.357/matrix.md
 [modes]: ../skills/claude-prompts/evidence/2.1.357/modes.md
-[fork-usage]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/system-prompt-fork-usage-guidelines.md
+[memory]: ../skills/claude-prompts/evidence/2.1.357/memory.md
+[fork-docs]: https://code.claude.com/docs/en/sub-agents#fork-the-current-conversation

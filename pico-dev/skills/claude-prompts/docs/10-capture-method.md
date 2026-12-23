@@ -20,21 +20,28 @@ catalog lags behind.
      requests. For these the stub replies to each request (text "ok", or a scripted Bash call that `claude` runs
      locally), so later turns happen. `print-switch-into-bypass` starts in `manual` with
      `--allow-dangerously-skip-permissions`: without it, 2.1.357 refused the switch into bypass.
+   - `print-memory-agent-*` are step scenarios too. The stub answers the first main request with an Agent call
+     (`general-purpose`, `Explore` or `fork`), so the subagent's own first request is captured.
+   - `*-memory*` point auto-memory at a new temp folder holding a seeded `MEMORY.md` and one topic file. They pass
+     `autoMemoryEnabled` (`true`, or `false` in `*-memory-off`) and `autoMemoryDirectory` in the per-run
+     `--settings`, so the user's setting and memory files play no part. The folder goes to the Trash after the run.
    - Servers in a repo-root `.mcp.json` are left out with a per-run `--settings '{"disabledMcpjsonServers": […]}'`:
      interactive mode would wait at their approval dialog, and they aren't Claude Code defaults. Nothing is saved.
    - Interactive scenarios run under a pseudo-terminal (`script -q /dev/null claude …`). They are stopped once requests
      settle, and the transcript of the session they created is moved to the Trash.
 3. The stub saves each request body plus an **allow-list of headers** (`anthropic-beta`, `anthropic-version`,
-   `user-agent`, `x-app`), then answers HTTP 400, except in `print-switch-*` (above). Auth headers are never written.
+   `user-agent`, `x-app`), then answers HTTP 400, except in the step scenarios (`print-switch-*`,
+   `print-memory-agent-*`, above). Auth headers are never written.
    No request body reaches Anthropic, because Messages API calls go to the stub. Claude Code's own telemetry and
    feature-flag traffic is not redirected.
 4. `run` writes, per scenario, the raw requests, `run.log` and `status.json` (request count, failed steps, every
-   step's outcome), plus `stderr.log` for the stream-json step scenarios (`print-switch-*`). One failed scenario
+   step's outcome), plus `stderr.log` for the stream-json step scenarios. One failed scenario
    doesn't stop the run, but `run` exits non-zero when any scenario failed.
 5. `summarize` picks the **first** request carrying the user's `hi`. It skips the interactive quota probe, the retries
    and the flattened fallback ([01](01-request-anatomy.md)). It then writes redacted Markdown into
    `evidence/<version>/`, including `modes.md` (`-p` vs interactive), `models.md` (per-model diff,
-   [12](12-prompts-by-model.md)) and `permission-modes.md` ([13](13-permission-modes.md)). A scenario that is
+   [12](12-prompts-by-model.md)), `permission-modes.md` ([13](13-permission-modes.md)) and `memory.md`
+   ([14](14-auto-memory.md)). A scenario that is
    missing or failed is listed under "Not captured or failed" in `matrix.md`.
 6. A difference seen in only one capture may be start-up timing (feature flags, MCP servers still connecting).
    Re-run that scenario before you trust it.

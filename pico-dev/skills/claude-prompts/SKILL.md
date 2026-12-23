@@ -1,6 +1,6 @@
 ---
 name: claude-prompts
-description: Knowledge base on how Claude Code builds what the model receives — system prompt sections, tool definitions, deferred tools, agents and subagent prompts, skills and slash commands, CLAUDE.md and other injected context, the CLI flags that change them (--system-prompt, --append-system-prompt, --tools, --bare, --setting-sources…), what each permission mode adds (plan, auto, bypassPermissions, acceptEdits, dontAsk, manual) and what switching mode mid-session sends, and how all of it differs between -p and interactive mode and between models (Opus, Sonnet, Haiku, Fable). Use when answering questions about Claude Code's prompts, tools, agents, skills or flags, or when writing a custom or minimal system prompt for Claude Code agents. Backed by captured requests from Claude Code 2.1.357 and the Piebald prompt catalog.
+description: Knowledge base on how Claude Code builds what the model receives — system prompt sections, tool definitions, deferred tools, agents and subagent prompts, skills and slash commands, CLAUDE.md, auto-memory and other injected context, the CLI flags that change them (--system-prompt, --append-system-prompt, --tools, --bare, --setting-sources…), what each permission mode adds (plan, auto, bypassPermissions, acceptEdits, dontAsk, manual) and what switching mode mid-session sends, and how all of it differs between -p and interactive mode and between models (Opus, Sonnet, Haiku, Fable). Use when answering questions about Claude Code's prompts, tools, agents, skills or flags, or when writing a custom or minimal system prompt for Claude Code agents. Backed by captured requests from Claude Code 2.1.357 and the Piebald prompt catalog.
 ---
 
 # Claude Code prompt knowledge
@@ -17,12 +17,15 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 3. Tool descriptions travel in the API `tools` parameter, not in the system prompt. Many tools are **deferred**: name
    only, schema loaded on demand via ToolSearch.
 4. The biggest single piece of context is the **skills list** (~19k chars). Remove it with `--disable-slash-commands`.
-5. Subagents get **their own** system prompt (built-in or your agent file's body), not the main one.
+5. Subagents get **their own** system prompt (built-in or your agent file's body), not the main one. A fork is the
+   exception: it runs on the parent's, a `--system-prompt-file` included.
 6. The identity line changes by mode ("You are Claude Code, Anthropic's official CLI for Claude." interactive, "You
    are a Claude agent, built on Anthropic's Claude Agent SDK." `-p`) and can't be removed.
 7. `--tools X` restricts built-ins only (in `-p` you get exactly those; interactive also keeps `EndConversation`).
    Without ToolSearch nothing can be deferred, so MCP tools load in full; use `--strict-mcp-config` for those.
 8. Dropping user settings (`--setting-sources`) can **add** prompt text: auto-memory defaults on (+2.7k chars).
+   With memory on, `--system-prompt` drops its `# Memory` instructions but not the `MEMORY.md` index, which comes in a
+   reminder. `general-purpose` subagents get the index too, Explore doesn't, and forks get the parent's prompt.
 9. `--bare` is the smallest request (~0.9k tokens) but needs an API key, and tool descriptions shrink to one line.
 10. The Piebald catalog (2.1.350) matches the core prompt sentences but lags on newer text (e.g. Bash 1/13 lines).
     Trust `evidence/` for what is sent now, and the catalog for variants and history.
@@ -62,7 +65,8 @@ redacted raw evidence in `evidence/2.1.357/`, both next to this file.
 | What differs in `-p` (headless/SDK) vs interactive? AskUserQuestion, plan mode, background runs | [docs/11-print-vs-interactive.md](docs/11-print-vs-interactive.md) |
 | Is the prompt different for Opus 5.5 / 5.6, Sonnet, Haiku, Fable? Effort per model? | [docs/12-prompts-by-model.md](docs/12-prompts-by-model.md) |
 | What does each permission mode (plan, auto, bypassPermissions, acceptEdits, dontAsk) add? What happens when the mode changes mid-session, or a message arrives mid-run? | [docs/13-permission-modes.md](docs/13-permission-modes.md) |
-| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), [modes.md](evidence/2.1.357/modes.md), [models.md](evidence/2.1.357/models.md), [permission-modes.md](evidence/2.1.357/permission-modes.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
+| Is auto-memory on, what does it add, and what survives `--system-prompt`? Do subagents get `MEMORY.md`? | [docs/14-auto-memory.md](docs/14-auto-memory.md) |
+| Raw numbers and verbatim text | [evidence/2.1.357/matrix.md](evidence/2.1.357/matrix.md), [modes.md](evidence/2.1.357/modes.md), [models.md](evidence/2.1.357/models.md), [permission-modes.md](evidence/2.1.357/permission-modes.md), [memory.md](evidence/2.1.357/memory.md), `system-prompt-*.md`, `context-*.md`, `tools-*.md` |
 
 ## Rules when answering from this skill
 

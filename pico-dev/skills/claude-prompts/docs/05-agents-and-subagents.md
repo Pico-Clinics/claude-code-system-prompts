@@ -9,7 +9,11 @@ The `Agent` tool starts a subagent with **its own** system prompt. It does not i
 
 So `--system-prompt` and `--append-system-prompt` change the **main** agent only. Built-in subagents keep their
 built-in prompts, and custom subagents use their markdown body. The exception is a **fork** (`subagent_type: "fork"`):
-it copies the parent's whole conversation and gets a directive on top ([worker-fork]).
+- It "sees the same system prompt, tools, model, and message history as its parent conversation", and its first
+  request "reuses the parent's prompt cache" (documented, [subagents][subagents-fork]).
+- Its `system[2]` is the parent's byte for byte, a `--system-prompt-file` included (measured,
+  [14](14-auto-memory.md)).
+- It gets a directive on top (catalog, [worker-fork]).
 
 ## What the main agent sees about agents
 
@@ -37,7 +41,11 @@ description, a separate page from the agent's system prompt.
 | `fork` | parent's tools | [worker-fork] + [forked-guidance] + [fork-usage] | 412 / 150 / 541 |
 
 The catalog's [working-as-subagent] (131 tokens) tells a launched subagent that "It reads your final report and none of
-your other work" (catalog; subagent requests were not captured, so which subagents get it is not in evidence).
+your other work". In the `print-memory-agent-*` captures `general-purpose` has this `# Working as a subagent` section in
+its `system[2]`. `Explore` and `fork` don't (measured, [memory.md](../evidence/2.1.357/memory.md)).
+
+Auto-memory reaches subagents unevenly. `general-purpose` gets the `MEMORY.md` index but not the `# Memory`
+instructions, `Explore` gets neither, and a fork gets what its parent has (measured, [14](14-auto-memory.md)).
 
 ## Delegation guidance worth reading
 
@@ -62,10 +70,12 @@ your other work" (catalog; subagent requests were not captured, so which subagen
 ## Sources
 
 - Evidence: [context-interactive](../evidence/2.1.357/context-interactive.md) (agent list),
-  [tools-print](../evidence/2.1.357/tools-print.md) (`Agent` tool)
+  [tools-print](../evidence/2.1.357/tools-print.md) (`Agent` tool), [memory.md](../evidence/2.1.357/memory.md)
+  (subagent requests)
 - Docs: [subagents][subagents-doc], [CLI reference][cli-ref]
 
 [subagents-doc]: https://code.claude.com/docs/en/sub-agents
+[subagents-fork]: https://code.claude.com/docs/en/sub-agents#fork-the-current-conversation
 [cli-ref]: https://code.claude.com/docs/en/cli-reference
 [agent-usage]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/tool-description-agent-usage-notes.md
 [explore]: https://github.com/Piebald-AI/claude-code-system-prompts/blob/7d96f5b59e290bee6718f8ca010e4bbfd7091ddb/system-prompts/agent-prompt-explore.md

@@ -28,7 +28,7 @@ tracked changes and one untracked file). On models other than Opus 5.5 the Syste
 
 | Flag | What changed (measured) | Docs say |
 |---|---|---|
-| `--system-prompt TEXT` / `--system-prompt-file F` | `system[2]` = your text. Identity line, tools, system turn and CLAUDE.md unchanged. Git status dropped **in `-p` only**; interactive kept it | "Replacing drops all of the default prompt, including tool guidance and safety instructions" ([cli-sp]); headless runs start without the git status snapshot ([headless]) |
+| `--system-prompt TEXT` / `--system-prompt-file F` | `system[2]` = your text. Identity line, tools, system turn and CLAUDE.md unchanged. Git status dropped **in `-p` only**; interactive kept it. With auto-memory on, its `# Memory` section goes with `system[2]` but the `MEMORY.md` reminder stays ([14](14-auto-memory.md)) | "Replacing drops all of the default prompt, including tool guidance and safety instructions" ([cli-sp]); headless runs start without the git status snapshot ([headless]) |
 | `--append-system-prompt TEXT` | Appended to `system[2]` after a blank line. In `-p` the identity line becomes "…official CLI for Claude, running within the Claude Agent SDK." | Works in both modes; can be combined with `--system-prompt` ([cli-sp]) |
 | `--system-prompt X --append-system-prompt Y` | `system[2]` = `X\n\nY` | "pass `--append-system-prompt` … together with `--system-prompt`" ([cli-sp]) |
 | `--tools "Bash,Read,Edit"` | `-p`: only those built-ins. Interactive (`interactive-trimmed`) also kept `EndConversation` up front. Without ToolSearch nothing is deferred, so all MCP tools load in full. Agent list, skills list and skill bullet gone | Built-in tool availability; doesn't affect MCP tools ([cli-ref]) |
@@ -53,6 +53,8 @@ The **identity line** (`system[1]`) cannot be removed by any flag ([01](01-reque
   your user settings, so pass what still matters explicitly: `--model`, `--permission-mode`, and `--effort` (effort
   fell back to `medium`). Auto-memory turns on without user settings, but its `# Memory` section is part of
   `system[2]`, which `--system-prompt` replaces, so it isn't sent (`print-trimmed`'s main prompt is the 25-char marker).
+  A non-empty `MEMORY.md` would still arrive as a reminder (inferred from `print-memory-system-prompt-file`,
+  [14](14-auto-memory.md)). The captured repo's memory folder was empty.
 - **Keep your settings and CLAUDE.md but cut noise**: `--system-prompt-file p.md --disable-slash-commands
   --strict-mcp-config`, mostly tools and the agent list. Not captured as one scenario; estimated from the
   `print-system-prompt`, `print-strict-mcp` and `print-no-slash-commands` rows: system blocks 136 + tools 23,585 +

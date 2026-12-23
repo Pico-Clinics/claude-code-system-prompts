@@ -27,6 +27,7 @@ The **skills list is the largest single part**: about 4.8k tokens, more than thr
 |---|---|---|---|---|
 | `claude-md` | 3,156 | Header "Codebase and user instructions are shown below… OVERRIDE any default behavior", then one "Contents of `<path>` (`<label>`):" block per CLAUDE.md file | `--setting-sources ""`, `--bare` | [codebase-header] |
 | `user-context` | 1,274 here, with no tracked changes and one untracked file (varies with git status) | "As you answer the user's questions, you can use the following context:" + `# userEmail` + `# gitStatus`, closing with "Claude Code attached this context automatically…" | git status: `--system-prompt` in **`-p` only**; whole block: `--bare` | [session-context], [question-context], [git-status] |
+| `auto-memory` | 316 for a one-line index | "Auto-memory is shown below. Contents of `<folder>` (user's auto-memory, persists across conversations)", then each `MEMORY.md` line quoted with `> `. It comes after `claude-md`. Absent here: memory was off | auto-memory off; **not** `--system-prompt` ([14](14-auto-memory.md)) | live only |
 | `attribution` | 542 | "Attribution for git commits and pull requests…": the `Co-Authored-By` and PR footer lines | `--bare` | live only |
 
 ### CLAUDE.md loading by `--setting-sources` (measured, `-p`)
@@ -44,7 +45,8 @@ The docs leave the CLI behaviour for `user` and `""` unstated ([memory][memory-d
 ## Things that are easy to miss
 
 - **Your settings change the prompt.** Excluding `user` settings re-enabled auto-memory here (`autoMemoryEnabled: false`
-  lives in user settings) and added a 2.7k-char `# Memory` section to `system[2]` ([02](02-system-prompt.md)).
+  lives in user settings) and added a 2.7k-char `# Memory` section to `system[2]` ([02](02-system-prompt.md)). A
+  non-empty `MEMORY.md` would also add an `auto-memory` reminder ([14](14-auto-memory.md)).
 - **Permission mode adds text.** Without the user's `defaultMode`, the interactive session ran in auto mode and got a
   919-char "While auto mode is active" note. Every mode's note, and what a switch mid-session adds:
   [13](13-permission-modes.md).
