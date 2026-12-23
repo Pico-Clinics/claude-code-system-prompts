@@ -14,6 +14,7 @@ First main request of each scenario. Tools are compared with the same mode's `*-
 | `print-agent-custom-empty-prompt` | native (4,947) | `claude-opus-5-5` | 13, same | 12, incl. `pico-probe` | 8,054 | 2 · 1,896 | yes | yes | yes |
 | `print-agent-custom-append` | `PICO-AGENT-PROMPT` + appended text (37) | `claude-opus-5-5` | 13, same | 12, incl. `pico-probe` | 8,054 | 2 · 1,896 | yes | no | yes |
 | `print-agent-custom-system-prompt-file` | the `--system-prompt-file` file (29) | `claude-opus-5-5` | 13, same | 12, incl. `pico-probe` | 8,054 | 2 · 1,896 | yes | no | yes |
+| `print-agent-custom-tools-system-prompt-file` | the `--system-prompt-file` file (29) | `claude-opus-5-5` | 3: +Grep −Agent −Bash −Edit −ListAgents −ReportFindings −ScheduleWakeup −Skill −ToolSearch −Write −mcp__context7__query-docs −mcp__context7__resolve-library-id | — | — | 0 · 1,896 | yes | no | no |
 | `print-agent-custom-spawn-allowlist` | `PICO-AGENT-PROMPT` (17) | `claude-opus-5-5` | 3: −Bash −Edit −ListAgents −ReportFindings −ScheduleWakeup −Skill −ToolSearch −Write −mcp__context7__query-docs −mcp__context7__resolve-library-id | `Explore` | — | 0 · 1,896 | yes | no | no |
 | `print-agent-custom-skills` | `PICO-AGENT-PROMPT` (17) | `claude-opus-5-5` | 13, same | 12, incl. `pico-probe` | 8,054 | 2 · 1,896 | yes | no | yes |
 | `print-agent-custom-model` | `PICO-AGENT-PROMPT` (17) | `claude-opus-5-5` | 13, same | 12, incl. `pico-probe` | 8,054 | 2 · 1,896 | yes | no | yes |

@@ -4,28 +4,28 @@ Generated from the `*-memory*` scenarios, redacted. Each run passes flag setting
 
 ## Where the memory text goes
 
-The first main request of each scenario. In `print-memory-agent-*` the stub answers it with an Agent call, and the next row is the first request of that subagent (Claude Code marks it `cc_is_subagent=true` in `system[0]`). "Same as main" = the main agent's `system[2]`, byte for byte.
+The first main request of each scenario. In `print-memory-agent-*` the stub answers it with an Agent call, and the next row is the first request of that subagent (Claude Code marks it `cc_is_subagent=true` in `system[0]`). "Same as main" = the main agent's `system[2]`, byte for byte. A fork's first request starts with a copy of its parent's conversation, so the index it carries is the parent's reminder, not one added for the fork.
 
-| Scenario | Auto-memory | Request | `system[2]` | `# Memory` section | `MEMORY.md` index | Topic file | Read, Write, Edit |
-|---|---|---|---|---|---|---|---|
-| `print-memory` | on | main | default (7,696) | yes (2,747) | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
-| `print-memory-system-prompt-file` | on | main | custom (29) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
-| `interactive-memory` | on | main | default (8,327) | yes (2,747) | reminder `auto-memory` | no | Read, Write, Edit (of 12 tools) |
-| `interactive-memory-system-prompt-file` | on | main | custom (29) | no | reminder `auto-memory` | no | Read, Write, Edit (of 12 tools) |
-| `print-memory-off` | off | main | default (4,947) | no | no | no | Read, Write, Edit (of 13 tools) |
-| `interactive-memory-off` | off | main | default (5,578) | no | no | no | Read, Write, Edit (of 12 tools) |
-| `print-memory-agent-general-purpose` | on | main | default (7,696) | yes (2,747) | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
-| `print-memory-agent-general-purpose` | on | subagent `general-purpose` | its own (5,320) | no | reminder `auto-memory` | no | Read, Write, Edit (of 10 tools) |
-| `print-memory-agent-general-purpose-system-prompt-file` | on | main | custom (29) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
-| `print-memory-agent-general-purpose-system-prompt-file` | on | subagent `general-purpose` | its own (5,320) | no | reminder `auto-memory` | no | Read, Write, Edit (of 10 tools) |
-| `print-memory-agent-explore` | on | main | default (7,696) | yes (2,747) | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
-| `print-memory-agent-explore` | on | subagent `Explore` | its own (3,639) | no | no | no | Read (of 7 tools) |
-| `print-memory-agent-explore-system-prompt-file` | on | main | custom (29) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
-| `print-memory-agent-explore-system-prompt-file` | on | subagent `Explore` | its own (3,639) | no | no | no | Read (of 7 tools) |
-| `print-memory-agent-fork` | on | main | default (7,696) | yes (2,747) | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
-| `print-memory-agent-fork` | on | subagent `fork` | same as main (7,696) | yes (2,747) | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
-| `print-memory-agent-fork-system-prompt-file` | on | main | custom (29) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
-| `print-memory-agent-fork-system-prompt-file` | on | subagent `fork` | same as main (29) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| Scenario | Auto-memory | Request | `system[2]` | `# Memory` section | `# Working as a subagent` | `MEMORY.md` index | Topic file | Read, Write, Edit |
+|---|---|---|---|---|---|---|---|---|
+| `print-memory` | on | main | default (7,696) | yes (2,747) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| `print-memory-system-prompt-file` | on | main | custom (29) | no | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| `interactive-memory` | on | main | default (8,327) | yes (2,747) | no | reminder `auto-memory` | no | Read, Write, Edit (of 12 tools) |
+| `interactive-memory-system-prompt-file` | on | main | custom (29) | no | no | reminder `auto-memory` | no | Read, Write, Edit (of 12 tools) |
+| `print-memory-off` | off | main | default (4,947) | no | no | no | no | Read, Write, Edit (of 13 tools) |
+| `interactive-memory-off` | off | main | default (5,578) | no | no | no | no | Read, Write, Edit (of 12 tools) |
+| `print-memory-agent-general-purpose` | on | main | default (7,696) | yes (2,747) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| `print-memory-agent-general-purpose` | on | subagent `general-purpose` | its own (5,320) | no | yes | reminder `auto-memory` | no | Read, Write, Edit (of 10 tools) |
+| `print-memory-agent-general-purpose-system-prompt-file` | on | main | custom (29) | no | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| `print-memory-agent-general-purpose-system-prompt-file` | on | subagent `general-purpose` | its own (5,320) | no | yes | reminder `auto-memory` | no | Read, Write, Edit (of 10 tools) |
+| `print-memory-agent-explore` | on | main | default (7,696) | yes (2,747) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| `print-memory-agent-explore` | on | subagent `Explore` | its own (3,639) | no | no | no | no | Read (of 7 tools) |
+| `print-memory-agent-explore-system-prompt-file` | on | main | custom (29) | no | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| `print-memory-agent-explore-system-prompt-file` | on | subagent `Explore` | its own (3,639) | no | no | no | no | Read (of 7 tools) |
+| `print-memory-agent-fork` | on | main | default (7,696) | yes (2,747) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| `print-memory-agent-fork` | on | subagent `fork` | same as main (7,696) | yes (2,747) | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| `print-memory-agent-fork-system-prompt-file` | on | main | custom (29) | no | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
+| `print-memory-agent-fork-system-prompt-file` | on | subagent `fork` | same as main (29) | no | no | reminder `auto-memory` | no | Read, Write, Edit (of 13 tools) |
 
 ## The `# Memory` section (`print-memory`)
 
